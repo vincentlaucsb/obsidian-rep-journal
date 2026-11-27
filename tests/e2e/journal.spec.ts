@@ -5,6 +5,13 @@ import { journalSettingsFile } from '../../src/journal-paths.ts';
 import { createWorkout, localDate, makeId, parseWorkout } from '../../src/model.ts';
 import { exerciseId, exerciseName, test } from './obsidian.ts';
 
+declare global {
+  interface Window {
+    // Obsidian 1.15 dispatches terminal commands here after selecting the target vault.
+    handleCli(args: string[]): Promise<string>;
+  }
+}
+
 test('installs the bundled Garmin prompt from settings', async ({ obsidian: { page, vault } }) => {
   const button = page.locator('.clickable-icon:has(.lucide-settings)').filter({ visible: true });
   const [settings] = await Promise.all([page.context().waitForEvent('page'), button.click()]);
@@ -517,6 +524,13 @@ test('logs, charts, and restores a weighted set offline', { tag: '@offline-chart
   const detail = journal.locator('.strength-chart-detail');
   await expect(detail).toContainText('Estimated 1RM 157.5 lb');
   await expect(detail).toContainText('Logged set · 5 reps · 135 lb');
+  const report: unknown = JSON.parse(await page.evaluate(async ({ exerciseName, date }) =>
+    window.handleCli(['rep-journal:progress', `exercise=${exerciseName}`, `since=${date}`, 'format=json']),
+  { exerciseName, date: workout.date }));
+  expect(report).toMatchObject({
+    exercise: { id: exerciseId, name: exerciseName }, unit: 'lb', issues: [],
+    sessions: [{ id: workout.id, sets: workout.sets, estimatedMax: { value: 157.5, setIndex: 0 }, personalRecordIndices: [] }],
+  });
   await expect(page.locator('html')).toHaveAttribute('data-chart-fetch-count', '0');
   expect(requests).toEqual([]);
   await journal.getByRole('button', { name: 'Back to workout', exact: true }).click();
