@@ -1,13 +1,13 @@
 # Strength chart renderer
 
-Rep Journal renders the estimated one-rep-max chart using svgplot. Its C++ code computes chart geometry, formats the axis labels and produces SVG. The JavaScript bindings use the module’s exported linear memory to exchange coordinates and results. The vendored package includes the renderer sources under `renderer-source/`, including the axis formatter, bindings, SVG backend and build recipe. [Upstream svgplot repository](https://github.com/vincentlaucsb/svgplot)
+Rep Journal renders the estimated one-rep-max chart using svgplot. Its C++ code computes chart geometry, formats the axis labels and produces SVG. The JavaScript bindings use the module’s exported linear memory to exchange coordinates and results. The renderer sources and build recipe are available in the [svgplot 1.1.0 release source](https://github.com/vincentlaucsb/svgplot/tree/1.1.0).
 
 | Shipped component | Provenance |
 | --- | --- |
-| npm dependency | [Vendored svgplot-wasm 1.1.1 package](../vendor/svgplot-wasm-1.1.1.tgz), pinned by SHA-512 in `package-lock.json` |
+| npm dependency | [svgplot-wasm 1.1.0 on npm](https://www.npmjs.com/package/svgplot-wasm/v/1.1.0), pinned by SHA-512 in `package-lock.json` |
 | Compiler | Emscripten 6.0.0, using single-file output and Closure dead-code elimination for the embedded loader |
-| WASM payload | 526,165 bytes, shared by the embedded and standalone loaders |
-| WASM SHA-256 | `c8776280e50aaef89e4c2e27a5226b68ac8799a4a99ad85ef5324f2758ccafa8` |
+| WASM payload | 544,237 bytes, shared by the embedded and standalone loaders |
+| WASM SHA-256 | `188b7636c5995b69598a7ecaebbe9cfa0405cda2a50cb5898cb93a34d3e56ede` |
 
 The Obsidian plugin imports `svgplot-wasm/embedded`. On the first draw it decodes the bundled bytes and instantiates the renderer. The standalone browser app uses the default package entry and loads `/svgplot/line-engine.wasm` from its loopback server.
 

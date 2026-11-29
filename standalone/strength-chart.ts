@@ -166,10 +166,16 @@ export function mountStrengthChart(
     const staging = create('div');
     try {
       const chartWidth = Math.max(260, width);
-      const svg = await drawChart(staging, {
+      const options: LineChartOptions = {
         data: visible.map(({ date, value }) => [(Date.parse(date) - start) / dayMs, value]),
         width: chartWidth, height: 240, yLabel: unit, ...strengthChartAxis(start, end, chartWidth),
-      });
+      };
+      let svg = await drawChart(staging, options);
+      const ticks = Array.from(svg.querySelectorAll('.y-tick'), tick => tick.textContent);
+      if (new Set(ticks).size < ticks.length) {
+        // svgplot 1.1.0 rounds some neighboring fractional tick labels to the same value.
+        svg = await drawChart(staging, { ...options, yTickMode: 'integer' });
+      }
       if (!mounted || version !== pending || !section.isConnected) return;
       // Replace svgplot's embedded stylesheet while the SVG is detached, before the host's CSP applies.
       svg.querySelectorAll('style').forEach(style => style.remove());

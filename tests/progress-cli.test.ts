@@ -41,6 +41,17 @@ void test('CLI output keeps recorded sets and the full-history PR baseline in th
   assert.doesNotMatch(text, /2026-10-14/);
 });
 
+void test('CLI text identifies the best single as a recorded lift', async () => {
+  const workout = createWorkout('2026-11-01');
+  workout.sets.push({
+    id: makeId(), exerciseId: exercise.id, exerciseName: exercise.name, reps: 1,
+    load: { mode: 'weight', value: 125, unit: 'kg' }, warmup: false,
+  });
+  const data = { exercises: [exercise], workouts: [{ path: '', workout }], issues: [] };
+  const text = await runProgressCli({ exercise: exercise.id }, async () => ({ data, unit: 'kg' }));
+  assert.match(text, /Lifted: 125\.0 kg from set 1/);
+});
+
 void test('CLI accepts missing notes by ID and supports sessions without estimates or PRs', async () => {
   const running: WorkoutSet = {
     id: makeId(), exerciseId: makeId(), exerciseName: 'Run', distance: { value: 1.23456789, unit: 'mi' },

@@ -36,7 +36,8 @@ export async function runProgressCli(
     lines.push('', number === undefined ? date : `${date} (session ${number})`);
     if (estimatedMax) {
       const { value, setIndex } = estimatedMax;
-      lines.push(`Estimated 1RM: ${value.toFixed(1)} ${unit} from set ${setIndex + 1}`);
+      const label = sets[setIndex].reps === 1 ? 'Lifted' : 'Estimated 1RM';
+      lines.push(`${label}: ${value.toFixed(1)} ${unit} from set ${setIndex + 1}`);
     }
     for (const [index, set] of sets.entries()) {
       const flags = set.warmup ? ' (warm-up)' : personalRecordIndices.includes(index) ? ` (${set.reps}-rep PR)` : '';
