@@ -3,5 +3,5 @@ declare module '*/popover-fn.js' {
 }
 
 declare module '*/svgplot/charts.js' {
-  export { lineChart } from 'svgplot-wasm';
+  export { barChart, lineChart } from 'svgplot-wasm';
 }

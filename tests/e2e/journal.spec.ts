@@ -531,6 +531,10 @@ test('logs, charts, and restores a weighted set offline', { tag: '@offline-chart
     exercise: { id: exerciseId, name: exerciseName }, unit: 'lb', issues: [],
     sessions: [{ id: workout.id, sets: workout.sets, estimatedMax: { value: 157.5, setIndex: 0 }, personalRecordIndices: [] }],
   });
+  const weekly = journal.getByRole('group', { name: 'Weekly reps and total weight lifted in lb' });
+  await expect(weekly.locator('.bar-left')).toHaveCount(1);
+  await expect(weekly.locator('.bar-right')).toHaveCount(1);
+  await expect(weekly.getByRole('button', { pressed: true })).toHaveAccessibleName(/5 reps.*675 lb/);
   await expect(page.locator('html')).toHaveAttribute('data-chart-fetch-count', '0');
   expect(requests).toEqual([]);
   await journal.getByRole('button', { name: 'Back to workout', exact: true }).click();

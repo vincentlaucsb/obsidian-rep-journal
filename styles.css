@@ -292,15 +292,89 @@ body.rep-journal-standalone-page { color-scheme: light dark; margin: 0; }
 .rep-journal-modern .manage-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; }
 .rep-journal-modern .progress-heading { display: grid; gap: .16rem; }
 .rep-journal-modern .progress-heading h2 { font-size: 1.3rem; overflow-wrap: anywhere; }
-.rep-journal-modern .strength-chart { display: grid; gap: .55rem; min-width: 0; }
+.rep-journal-modern :is(.strength-chart, .weekly-volume-chart) { display: grid; gap: .55rem; min-width: 0; }
+.rep-journal-modern .weekly-volume-chart {
+  --weekly-reps: #2458a5;
+  --weekly-weight: #9c3d0a;
+}
+.theme-dark .rep-journal-modern .weekly-volume-chart {
+  --weekly-reps: #8cb6ff;
+  --weekly-weight: #ffae78;
+}
+@media (prefers-color-scheme: dark) {
+  .rep-journal-standalone .weekly-volume-chart {
+    --weekly-reps: #8cb6ff;
+    --weekly-weight: #ffae78;
+  }
+}
+/* Obsidian's foreground stays readable even when the accent itself is very light or dark. */
+@supports (color: oklch(from red .42 .14 calc(h * clamp(0, sign(c - .025), 1)) / 1)) {
+  .theme-light .rep-journal-modern-view .weekly-volume-chart,
+  .theme-dark .rep-journal-modern-view .weekly-volume-chart {
+    /* Use the blue/orange palette for neutral accents and a complementary pair for stronger hues. */
+    --weekly-use-accent: clamp(0, sign(c - .025), 1);
+    --weekly-pair-lightness: .42;
+    --weekly-reps-l: .468577;
+    --weekly-reps-c: .136048;
+    --weekly-reps-h: 258.461;
+    --weekly-weight-l: .484799;
+    --weekly-weight-c: .13855;
+    --weekly-weight-h: 42.7964;
+    --weekly-reps: oklch(from var(--interactive-accent, black)
+      calc(var(--weekly-reps-l) + (var(--weekly-pair-lightness) - var(--weekly-reps-l)) * var(--weekly-use-accent))
+      calc(var(--weekly-reps-c) + (.14 - var(--weekly-reps-c)) * var(--weekly-use-accent))
+      calc(var(--weekly-reps-h) + (h - var(--weekly-reps-h)) * var(--weekly-use-accent)) / 1);
+    --weekly-weight: oklch(from var(--interactive-accent, black)
+      calc(var(--weekly-weight-l) + (var(--weekly-pair-lightness) - var(--weekly-weight-l)) * var(--weekly-use-accent))
+      calc(var(--weekly-weight-c) + (.14 - var(--weekly-weight-c)) * var(--weekly-use-accent))
+      calc(var(--weekly-weight-h) + (h + 180 - var(--weekly-weight-h)) * var(--weekly-use-accent)) / 1);
+  }
+  .theme-dark .rep-journal-modern-view .weekly-volume-chart {
+    --weekly-pair-lightness: .8;
+    --weekly-reps-l: .774614;
+    --weekly-reps-c: .114588;
+    --weekly-reps-h: 261.113;
+    --weekly-weight-l: .817663;
+    --weekly-weight-c: .118035;
+    --weekly-weight-h: 54.0012;
+  }
+}
+.rep-journal-modern .weekly-volume-chart select { justify-self: start; max-width: 100%; }
+.rep-journal-modern .weekly-volume-plot .bar { fill: var(--accent); }
+.rep-journal-modern .weekly-volume-comparison .bar-left,
+.rep-journal-modern .weekly-volume-comparison .axis-left text { fill: var(--weekly-reps); }
+.rep-journal-modern .weekly-volume-comparison .bar-right,
+.rep-journal-modern .weekly-volume-comparison .axis-right text { fill: var(--weekly-weight); }
+.rep-journal-modern .weekly-volume-comparison .axis-left .value-axis-mark { stroke: var(--weekly-reps); }
+.rep-journal-modern .weekly-volume-comparison .axis-right .value-axis-mark { stroke: var(--weekly-weight); }
+.rep-journal-modern .weekly-volume-comparison .bar-category-region {
+  fill: transparent;
+  pointer-events: all;
+  cursor: pointer;
+}
+.rep-journal-modern .weekly-volume-comparison .bar-category-region[aria-pressed="true"] {
+  fill: var(--text);
+  fill-opacity: .11;
+}
+.rep-journal-modern .weekly-volume-comparison .bar-category-region:focus-visible {
+  outline: none;
+  stroke: var(--text);
+  stroke-width: 2px;
+}
+.rep-journal-modern .weekly-volume-controls,
+.rep-journal-modern .weekly-volume-readout { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .8rem; }
+.rep-journal-modern .weekly-volume-week-picker { display: flex; align-items: center; gap: .5rem; }
+.rep-journal-modern .weekly-volume-readout { font-weight: 630; overflow-wrap: anywhere; }
+.rep-journal-modern .weekly-volume-reps { color: var(--weekly-reps); }
+.rep-journal-modern .weekly-volume-weight { color: var(--weekly-weight); }
 .rep-journal-modern .strength-chart-ranges { display: flex; flex-wrap: wrap; gap: .35rem; }
 .rep-journal-modern .strength-chart-ranges button { padding-inline: .55rem; font-size: .84rem; }
 .rep-journal-modern .strength-chart-ranges button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-.rep-journal-modern .strength-chart-plot:empty { display: none; }
-.rep-journal-modern .strength-chart-plot > svg { display: block; width: 100%; height: auto; }
-.rep-journal-modern .strength-chart-plot text { fill: var(--text); font-family: Arial, sans-serif; }
-.rep-journal-modern .strength-chart-plot :is(.axis-line, .tick-line) { stroke: var(--muted); }
-.rep-journal-modern .strength-chart-plot .grid-line { stroke: var(--border); }
+.rep-journal-modern :is(.strength-chart-plot, .weekly-volume-plot):empty { display: none; }
+.rep-journal-modern :is(.strength-chart-plot, .weekly-volume-plot) > svg { display: block; width: 100%; height: auto; }
+.rep-journal-modern :is(.strength-chart-plot, .weekly-volume-plot) text { fill: var(--text); font-family: Arial, sans-serif; }
+.rep-journal-modern :is(.strength-chart-plot, .weekly-volume-plot) :is(.axis-line, .tick-line) { stroke: var(--muted); }
+.rep-journal-modern :is(.strength-chart-plot, .weekly-volume-plot) .grid-line { stroke: var(--border); }
 .rep-journal-modern .strength-chart-plot .line-series { fill: none; stroke: var(--accent); }
 .rep-journal-modern .strength-chart-plot .line-marker { fill: var(--accent); cursor: pointer; }
 .rep-journal-modern .strength-chart-plot .line-marker.is-selected { stroke: var(--accent); stroke-width: 2; }

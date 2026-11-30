@@ -1,4 +1,4 @@
-import { exactRepRecordIds, exactRepRecords, exerciseHistory, progressExercises, strengthTrend } from './analytics.ts';
+import { exactRepRecordIds, exactRepRecords, exerciseHistory, progressExercises, strengthTrend, weeklyVolume } from './analytics.ts';
 import { matchesExerciseName, pickerTags, starterExercises } from './catalog.ts';
 import { journalFolder } from './journal-paths.ts';
 import {
@@ -81,7 +81,7 @@ export function exerciseProgress(data: LedgerData, exerciseId: string | null, jo
   const { unit, trend, sessions } = progressHistory(data, selected, journalUnit);
   const units = displayUnits(system, selected);
   return {
-    exercises, selected, tags: pickerTags(exercises), unit,
+    exercises, selected, tags: pickerTags(exercises), unit, weeklyVolume: weeklyVolume(sessions, unit),
     trend: trend.map(({ set, ...point }) => ({ ...point, set: describeSet(set, units) })),
     sessions: sessions.map(({ sets, estimatedMax, personalRecordIndices, ...session }) => {
       const recordsByIndex = personalRecordIndices.flatMap((index) => {

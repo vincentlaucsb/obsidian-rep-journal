@@ -1,7 +1,7 @@
 import { mount, unmount } from 'svelte';
 import PlanView from './PlanView.svelte';
 import type { RenderPlanMarkdown } from './plan-view.ts';
-import type { LineChartOptions } from 'svgplot-wasm';
+import type { BarChartOptions, LineChartOptions } from 'svgplot-wasm';
 import { exactRepRecordIds } from '../src/analytics.ts';
 import { compareWorkouts, describeDistance, describeElevationGain, describeWeight, distanceUnits, elevationUnits, setMeasurements,
   type ExerciseChoice, type ExerciseNote, type ExerciseTag, type LedgerData, type LoadMode, type Measurement, type TagGroup,
@@ -16,6 +16,7 @@ import { createExportScreen } from './export-screen.ts';
 import { lucideIcon } from './icons.js';
 import { plannedExercise, PlanUses, type PlanUse } from './plan-uses.ts';
 import { mountStrengthChart } from './strength-chart.js';
+import { mountWeeklyVolumeChart, type WeeklyVolumeMetric } from './weekly-volume-chart.ts';
 import { convertDistance, convertWeight, displayUnits, entryUnits, isMeasurementSystem, journalWeightUnit, type MeasurementSystem, type MeasurementUnits } from '../src/units.ts';
 
 export interface JournalAdapter {
@@ -34,6 +35,7 @@ export interface JournalAdapter {
   addStarter(id: string): Promise<ExerciseNote>;
   readProgress(exerciseId: string | null): Promise<ReturnType<typeof exerciseProgress>>;
   drawStrengthChart?(host: HTMLElement, options: LineChartOptions): Promise<SVGSVGElement>;
+  drawWeeklyVolumeChart?(host: HTMLElement, options: BarChartOptions): Promise<SVGSVGElement>;
   saveExport(format: ExportFormat): Promise<string>;
   refreshAutomaticCsv(): Promise<void>;
   readAutomaticCsvError?(): Promise<string | undefined>;
@@ -133,6 +135,7 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
   let progressVersion = 0;
   let planPickerVersion = 0;
   let disposeStrengthChart: (() => void) | undefined;
+  let disposeWeeklyVolumeChart: (() => void) | undefined;
   let disposePlanView: (() => void) | undefined;
   let disposeEntryNotes: (() => void) | undefined;
   let disposeExportScreen: (() => void) | undefined;
@@ -147,6 +150,9 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
   };
   const journalData = () => required(state.journal);
   const drawStrengthChart = adapter.drawStrengthChart?.bind(adapter);
+  const drawWeeklyVolumeChart = adapter.drawWeeklyVolumeChart?.bind(adapter);
+  const weeklyVolumeMetrics = new Map<string, WeeklyVolumeMetric>();
+  const selectedWeeks = new Map<string, string>();
   const progress: Picker & { report: ProgressReport | null; exerciseId: string | null; workout: Workout | null; error: string } =
     { report: null, exerciseId: null, workout: null, search: '', tags: new Set(), error: '' };
   const exportScreen = createExportScreen({
@@ -344,6 +350,8 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
     disposeEntryNotes = undefined;
     disposeStrengthChart?.();
     disposeStrengthChart = undefined;
+    disposeWeeklyVolumeChart?.();
+    disposeWeeklyVolumeChart = undefined;
     disposePlanView?.();
     disposePlanView = undefined;
     updateExerciseList = undefined;
@@ -386,6 +394,13 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
       if (chart && drawStrengthChart && progress.report) {
         const { trend, unit } = progress.report;
         disposeStrengthChart = mountStrengthChart(chart, trend, unit, journalData().today, drawStrengthChart, createElement, progress.workout?.id);
+      }
+      const weeklyChart = page.querySelector<HTMLElement>('.weekly-volume-chart');
+      if (weeklyChart && drawWeeklyVolumeChart && progress.report?.selected) {
+        const { weeklyVolume, unit, selected } = progress.report;
+        disposeWeeklyVolumeChart = mountWeeklyVolumeChart(weeklyChart, weeklyVolume, unit, drawWeeklyVolumeChart, createElement,
+          weeklyVolumeMetrics.get(selected.id), metric => { weeklyVolumeMetrics.set(selected.id, metric); },
+          selectedWeeks.get(selected.id), date => { selectedWeeks.set(selected.id, date); });
       }
     }
     if (state.screen === 'export') {
@@ -912,6 +927,11 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
       const label = selected.missingNote ? 'Exercise note missing' : (selected.archived ? 'Archived' : '');
       page.append(controls, el('div', { class: 'progress-heading' }, el('h2', {}, selected.name),
         label ? el('p', { class: 'secondary' }, label) : undefined));
+      if (progress.report.weeklyVolume.length && drawWeeklyVolumeChart) {
+        page.append(el('section', { class: 'weekly-volume-chart', 'aria-label': 'Weekly volume' },
+          el('h3', {}, 'Weekly volume'),
+        ));
+      }
       if (trend.length && adapter.drawStrengthChart) {
         page.append(el('section', { class: 'strength-chart', 'aria-label': 'Estimated 1RM chart' },
           el('h3', {}, 'Estimated 1RM')));
