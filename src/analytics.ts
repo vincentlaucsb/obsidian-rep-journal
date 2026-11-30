@@ -16,6 +16,41 @@ export interface StrengthPoint {
   value: number;
 }
 
+export interface WeeklyVolume {
+  date: string;
+  sets: number;
+  reps: number;
+  weight: number;
+}
+
+const weekMs = 7 * 24 * 60 * 60 * 1000;
+
+export function weeklyVolume(history: ReadonlyArray<{ date: string; sets: readonly WorkoutSet[] }>, unit: WeightUnit): WeeklyVolume[] {
+  const weeks = new Map<number, WeeklyVolume>();
+  for (const { date: workoutDate, sets } of history) {
+    const date = new Date(workoutDate);
+    const monday = date.setUTCDate(date.getUTCDate() - (date.getUTCDay() + 6) % 7);
+    const week = weeks.get(monday) ?? { date: date.toISOString().slice(0, 10), sets: 0, reps: 0, weight: 0 };
+    week.sets += sets.length;
+    for (const { reps = 0, load } of sets) {
+      week.reps += reps;
+      if (load?.mode === 'weight' || load?.mode === 'added') {
+        week.weight += convertWeight(load.value, load.unit, unit) * reps;
+      }
+    }
+    weeks.set(monday, week);
+  }
+  const dates = [...weeks.keys()].sort((a, b) => a - b);
+  const lastWeek = dates.at(-1);
+  if (lastWeek === undefined) return [];
+  const firstWeek = Math.max(dates[0], lastWeek - 11 * weekMs);
+  const result: WeeklyVolume[] = [];
+  for (let monday = firstWeek; monday <= lastWeek; monday += weekMs) {
+    result.push(weeks.get(monday) ?? { date: new Date(monday).toISOString().slice(0, 10), sets: 0, reps: 0, weight: 0 });
+  }
+  return result;
+}
+
 export function exactRepRecords(workouts: readonly Workout[], exerciseId?: string): Map<string, Set<WorkoutSet>> {
   const best = new Map<string, { value: number; unit: WeightUnit }>();
   const records = new Map<string, Set<WorkoutSet>>();
