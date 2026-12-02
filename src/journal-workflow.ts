@@ -3,7 +3,7 @@ import { matchesExerciseName, pickerTags, starterExercises } from './catalog.ts'
 import { journalFolder } from './journal-paths.ts';
 import {
   combineAliases, compareWorkouts, describeSet, exerciseFrontmatter, isDate, isDistanceUnit, isElevationUnit, isId, isRecord, isUnit,
-  measurements, parseDuration, readExercise, setMeasurements,
+  isSetCardio, measurements, parseDuration, readExercise, setMeasurements,
   tagGroups, validateSet, type DistanceUnit, type ElevationUnit, type Exercise, type ExerciseChoice, type ExerciseNote, type ExerciseTag,
   type LedgerData, type Measurement, type WeightUnit, type Workout, type WorkoutChange, type WorkoutFile, type WorkoutSet,
 } from './model.ts';
@@ -38,7 +38,7 @@ export interface LogSetInput {
 }
 
 type SetInputs = Partial<Record<Exclude<Measurement, 'time' | 'elevationGain'>, number> &
-  { time: number | string; elevationGain: number | null }>;
+  { time: number | string; elevationGain: number | null; cardio: WorkoutSet['cardio'] | null }>;
 
 export type WorkoutEditInput = {
   date: string;
@@ -223,6 +223,10 @@ export function prepareLogSet(data: LedgerData, input: ReturnType<typeof readLog
   if (!set.load && set.reps !== undefined && set.durationSeconds === undefined && !set.distance && !set.elevationGain) {
     set.load = { mode: 'bodyweight' };
   }
+  if (input.values.cardio != null) {
+    if (!isSetCardio(input.values.cardio)) throw new Error('Enter valid heart-rate and intensity measurements.');
+    set.cardio = input.values.cardio;
+  }
   validateSet(set);
 
   const replay = data.workouts.find(({ workout }) => workout.sets.some(({ id }) => id === set.id));
@@ -272,6 +276,8 @@ export function prepareWorkoutEdit(data: LedgerData, input: unknown, today: stri
   if (change.kind === 'remove') return { date, original, change: { kind: 'remove', original: before } };
   if (change.kind !== 'edit' || !isRecord(change.values)) throw new Error('Enter the set measurements.');
   const set = { ...before };
+  if (change.values.cardio === null) delete set.cardio;
+  else if (change.values.cardio !== undefined) set.cardio = change.values.cardio;
   for (const measurement of setMeasurements(before)) {
     if (measurement === 'elevationGain') continue;
     const value = measurementValue(change.values, measurement);
