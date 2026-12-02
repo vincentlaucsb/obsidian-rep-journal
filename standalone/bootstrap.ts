@@ -55,6 +55,8 @@ mountJournal(root, {
   saveExercise: (input) => post('/api/exercises', input),
   addStarter: (starterId) => post('/api/exercises', { starterId }),
   readProgress: (id) => request(id ? `/api/progress?exercise=${encodeURIComponent(id)}` : '/api/progress'),
+  readWeeklyCardio: (week) => request(week ? `/api/weekly-cardio?week=${encodeURIComponent(week)}` : '/api/weekly-cardio'),
+  drawWeeklyCardio: async (host, options) => (await import('/svgplot/charts.js')).pieChart(host, options),
   drawStrengthChart: async (host, options) => (await import('/svgplot/charts.js')).lineChart(host, options),
   drawWeeklyVolumeChart: async (host, options) => (await import('/svgplot/charts.js')).barChart(host, options),
   saveExport: async (format) => (await post<{ path: string }>('/api/exports', { format })).path,

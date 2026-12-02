@@ -4,7 +4,7 @@ import { writeDesktopJournalSettings } from './desktop-journal-settings.ts';
 import { errorMessage, isRecord, isUnit, makeId, type ExerciseNote, type WeightUnit } from './model.ts';
 import { MODERN_JOURNAL_VIEW, ModernJournalView, type JournalScreen } from './modern-journal-view.ts';
 import { createObsidianJournalAdapter } from './obsidian-journal-adapter.ts';
-import { drawObsidianStrengthChart, drawObsidianWeeklyVolumeChart } from './obsidian-strength-chart.ts';
+import { drawObsidianStrengthChart, drawObsidianWeeklyCardio, drawObsidianWeeklyVolumeChart } from './obsidian-strength-chart.ts';
 import { runProgressCli } from './progress-cli.ts';
 import { affectsExerciseNotes } from './repo/exercise-repository.ts';
 import { affectsDatedPlanFolder, datedPlanDate } from './repo/plan-repository.ts';
@@ -123,7 +123,7 @@ export default class RepJournalPlugin extends Plugin {
       reportExportError: (error) => { new Notice(`Could not update the automatic CSV. ${errorMessage(error)}`); },
       openExerciseNote: (exercise) => { void this.openExerciseNote(exercise); },
     });
-    return { ...adapter, drawStrengthChart: drawObsidianStrengthChart,
+    return { ...adapter, drawStrengthChart: drawObsidianStrengthChart, drawWeeklyCardio: drawObsidianWeeklyCardio,
       drawWeeklyVolumeChart: drawObsidianWeeklyVolumeChart,
       mountSyncIndicator: (nav: HTMLElement) => mountSyncIndicator(this.app, nav) };
   }
