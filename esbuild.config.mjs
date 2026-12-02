@@ -33,7 +33,7 @@ const staticAssets = ['manifest.json', 'styles.css'];
 async function verifyOfflineBundle() {
   const bundle = await readFile(new URL('main.js', import.meta.url), 'utf8');
   const wasm = await readFile(new URL('line-engine.wasm', svgplot));
-  const expected = '0241a48adff68a3b2bae529f8105012de3edc044db0af2df381a7aa8836101cb';
+  const expected = '8feb4b70833f07de31c5fd91c096c9f3c0bf498703b3a90172dc3b3026c80267';
   if (createHash('sha256').update(wasm).digest('hex') !== expected || !bundle.includes(wasm.toString('base64'))) {
     throw new Error('The plugin must embed the renderer documented in docs/WASM.md.');
   }

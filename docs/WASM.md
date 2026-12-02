@@ -6,8 +6,8 @@ Rep Journal renders the estimated one-rep-max line, weekly reps and weight bars,
 | --- | --- |
 | npm dependency | [svgplot-wasm 2.2.0 on npm](https://www.npmjs.com/package/svgplot-wasm/v/2.2.0), pinned by SHA-512 in `package-lock.json` |
 | Compiler | Emscripten 6.0.0, using single-file output and Closure dead-code elimination for the embedded loader |
-| WASM payload | 821,245 bytes, shared by the embedded and standalone loaders |
-| WASM SHA-256 | `0241a48adff68a3b2bae529f8105012de3edc044db0af2df381a7aa8836101cb` |
+| WASM payload | 822,592 bytes, shared by the embedded and standalone loaders |
+| WASM SHA-256 | `8feb4b70833f07de31c5fd91c096c9f3c0bf498703b3a90172dc3b3026c80267` |
 
 The Obsidian plugin imports `svgplot-wasm/embedded`. On the first draw it decodes the bundled bytes and instantiates the renderer. The standalone browser app uses the default package entry and loads `/svgplot/line-engine.wasm` from its loopback server.
 

@@ -132,7 +132,7 @@ test('renders weekly cardio zones offline in installed Obsidian', { tag: '@offli
   const journal = page.locator('.rep-journal-modern');
   const card = await showWeekly(journal);
   await sizing(page, card);
-  await journal.locator('.weekly-cardio-page').screenshot({ path: info.outputPath('obsidian-weekly-cardio.png') });
+  await card.screenshot({ path: info.outputPath('obsidian-weekly-cardio.png') });
   await verifyOtherWeeks(journal, card);
   await journal.getByRole('combobox', { name: 'Week starting Monday' }).selectOption(mondayWeeksAgo(0));
   await expect(card.getByText('Zone data for 1 of 2 cardio sessions')).toBeVisible();

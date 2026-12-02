@@ -449,7 +449,7 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
         button('Try again', () => openWeekly(weekly.week)));
     } else if (weekly.loading) {
       // Keep the week picker available during selection changes.
-      if (weekly.report) disposeWeeklySummary = weeklySummary.mount(page, weekly.report, (week) => {
+      if (weekly.report && weekly.week) disposeWeeklySummary = weeklySummary.mount(page, weekly.report, (week) => {
         void openWeekly(week, true);
       }, undefined, weekly.week);
       else page.append(el('p', { role: 'status' }, 'Loading weekly summary…'));
