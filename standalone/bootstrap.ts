@@ -58,6 +58,7 @@ mountJournal(root, {
   readWeeklyCardio: (week) => request(week ? `/api/weekly-cardio?week=${encodeURIComponent(week)}` : '/api/weekly-cardio'),
   drawWeeklyCardio: async (host, options) => (await import('/svgplot/charts.js')).pieChart(host, options),
   drawStrengthChart: async (host, options) => (await import('/svgplot/charts.js')).lineChart(host, options),
+  drawWeeklyVolumeChart: async (host, options) => (await import('/svgplot/charts.js')).barChart(host, options),
   saveExport: async (format) => (await post<{ path: string }>('/api/exports', { format })).path,
   refreshAutomaticCsv: async () => { await post('/api/exports', { format: 'automatic-csv' }); },
   readAutomaticCsvError: async () => (await request<{ automaticCsvError?: string }>('/api/exports')).automaticCsvError,
