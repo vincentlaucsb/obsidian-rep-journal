@@ -16,7 +16,7 @@ import { DatedPlanRepository, PlanPickerRepository } from '../src/repo/plan-repo
 import type { RecordRevisions } from '../src/repo/workout-snapshot.ts';
 import { LedgerRecordCache } from '../src/repo/record-cache.ts';
 import { defaultMeasurementSystem, isMeasurementSystem, journalWeightUnit } from '../src/units.ts';
-import { readImportVault, readJournalFolder, readJournalSettingsBytes, resolveImportVaultRoot, updateJournalSettings } from './import-vault.ts';
+import { listWorkoutFiles, readImportVault, readJournalFolder, readJournalSettingsBytes, resolveImportVaultRoot, updateJournalSettings } from './import-vault.ts';
 import { svelteNotices, sveltePlugin } from './svelte-esbuild.ts';
 import {
   addStandaloneStarter, editStandaloneExercise, editStandaloneWorkout, listStandaloneDatedPlans, listStandalonePlans, readStandalonePlan, readStandaloneRecords, readStandaloneWorkoutFiles, refreshStandaloneCsv, rememberStandaloneExercises, saveStandaloneExport,
@@ -170,10 +170,10 @@ export async function startStandalone(vault: string, port = 4317, unit: WeightUn
       }
       const input = await readJson(request);
       if (url.pathname === '/api/workout-changes') {
-        if (!isRecord(input) || !Array.isArray(input.paths) || !input.paths.every((path): path is string => typeof path === 'string')) {
+        if (!isRecord(input) || (input.paths !== null && (!Array.isArray(input.paths) || !input.paths.every((path): path is string => typeof path === 'string')))) {
           throw new Error('Choose workout files.');
         }
-        json(response, 200, await readStandaloneWorkoutFiles(root, folder, input.paths));
+        json(response, 200, await readStandaloneWorkoutFiles(root, folder, input.paths ?? await listWorkoutFiles(root, folder)));
       } else if (url.pathname === '/api/splits') {
         json(response, 200, await splits.create(input));
       } else if (url.pathname === '/api/split-rotation') {

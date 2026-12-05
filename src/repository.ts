@@ -143,8 +143,8 @@ export class LedgerRepository {
     if (live?.id === exercise.id) return live;
   }
 
-  readWorkoutFiles(paths: readonly string[]) {
-    return readChangedWorkoutFiles(this.root, paths, (path) => this.readRecordText(path).catch(async (error: unknown) => {
+  async readWorkoutFiles(paths: readonly string[] | null) {
+    return readChangedWorkoutFiles(this.root, paths ?? await this.workoutPaths(), (path) => this.readRecordText(path).catch(async (error: unknown) => {
       if (await this.vault.adapter.exists(path)) throw error;
       return undefined;
     }));

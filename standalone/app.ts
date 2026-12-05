@@ -26,7 +26,7 @@ type JournalData = LedgerData & { starters: ExerciseChoice[]; today: string; uni
 export interface JournalAdapter {
   mountSyncIndicator?(nav: HTMLElement): () => void;
   watchWorkoutFiles?(onChange: (paths: string[] | null) => Promise<void>): () => void;
-  readWorkoutFiles?(paths: string[]): Promise<{ files: WorkoutFile[]; unreadable: string[] }>;
+  readWorkoutFiles?(paths: string[] | null): Promise<{ files: WorkoutFile[]; unreadable: string[] }>;
   watchSplits?(refresh: () => void): () => void;
   renderPlanMarkdown?: RenderPlanMarkdown;
   loadJournal(refreshCsv?: boolean, openToday?: (today: JournalData) => void): Promise<JournalData>;
@@ -1769,7 +1769,7 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
     const refresh = workoutRefresh.then(async () => {
       await ready;
       if (!mounted || !state.journal) return;
-      if (!paths || !adapter.readWorkoutFiles) {
+      if (!adapter.readWorkoutFiles) {
         vaultNotesRefreshPending = true;
         await flushVaultNotesRefresh();
         return;
@@ -1783,12 +1783,14 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
       if (!mounted) return;
       const { files, unreadable } = changed;
       const skipped = new Set(unreadable);
-      const requested = new Set(paths.filter((path) => !skipped.has(path)));
       const previous = journalData().workouts;
-      const replaced = previous.filter(({ path }) => requested.has(path));
-      if (replaced.length === files.length && files.every(({ path, workout }) =>
-        replaced.some((file) => file.path === path && JSON.stringify(file.workout) === JSON.stringify(workout)))) return;
-      const merged = [...previous.filter(({ path }) => !requested.has(path)), ...files]
+      // A watcher reset covers the entire workout folder, including deleted files.
+      const requested = paths && new Set(paths);
+      const replaced = new Map(previous.filter(({ path }) => !skipped.has(path) && (!requested || requested.has(path)))
+        .map(({ path, workout }) => [path, workout]));
+      if (replaced.size === files.length && files.every(({ path, workout }) =>
+        JSON.stringify(replaced.get(path)) === JSON.stringify(workout))) return;
+      const merged = [...previous.filter(({ path }) => !replaced.has(path)), ...files]
         .sort((a, b) => compareWorkouts(a.workout, b.workout));
       if (new Set(merged.map(({ workout }) => workout.id)).size !== merged.length) {
         vaultNotesRefreshPending = true;
