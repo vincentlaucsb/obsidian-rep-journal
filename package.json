@@ -1,6 +1,6 @@
 {
   "name": "rep-journal",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "private": true,
   "license": "MIT",
@@ -37,6 +37,6 @@
   "dependencies": {
     "@oddbird/popover-polyfill": "0.7.3",
     "svelte": "5.59.1",
-    "svgplot-wasm": "file:vendor/svgplot-wasm-2.0.0.tgz"
+    "svgplot-wasm": "2.0.0"
   }
 }

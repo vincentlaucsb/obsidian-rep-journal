@@ -1,13 +1,13 @@
 # Progress chart renderer
 
-Rep Journal renders the estimated one-rep-max and weekly volume charts using svgplot. Its C++ code computes chart geometry, formats the axis labels and produces SVG. The JavaScript bindings use the module’s exported linear memory to exchange coordinates and results. The reviewed 2.0.0 candidate is included temporarily for testing grouped weekly bars with separate value axes. Switch to the public npm release before merging or publishing Rep Journal.
+Rep Journal renders the estimated one-rep-max and weekly volume charts using svgplot. Its C++ code computes chart geometry, formats the axis labels and produces SVG. The JavaScript bindings use the module’s exported linear memory to exchange coordinates and results. [svgplot 2.0.0 release source](https://github.com/vincentlaucsb/svgplot/tree/2.0.0)
 
 | Shipped component | Provenance |
 | --- | --- |
-| npm dependency | Temporary `vendor/svgplot-wasm-2.0.0.tgz` candidate, pinned by SHA-512 in `package-lock.json` |
+| npm dependency | [svgplot-wasm 2.0.0 on npm](https://www.npmjs.com/package/svgplot-wasm/v/2.0.0), pinned by SHA-512 in `package-lock.json` |
 | Compiler | Emscripten 6.0.0, using single-file output and Closure dead-code elimination for the embedded loader |
-| WASM payload | 683,296 bytes, shared by the embedded and standalone loaders |
-| WASM SHA-256 | `07cc229dcb6732bb5481b24a62becb5ca2f06d287b171a50ae5e1d8d092382ea` |
+| WASM payload | 701,643 bytes, shared by the embedded and standalone loaders |
+| WASM SHA-256 | `dc30bb1a1bd103120f40b4f1326a2d6c1a2eb6d72c916bcb2ab1db3da5ba022e` |
 
 The Obsidian plugin imports `svgplot-wasm/embedded`. On the first draw it decodes the bundled bytes and instantiates the renderer. The standalone browser app uses the default package entry and loads `/svgplot/line-engine.wasm` from its loopback server.
 
