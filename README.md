@@ -12,21 +12,25 @@ npm run standalone -- --vault "path/to/vault"
 
 Open [Rep Journal](http://127.0.0.1:4317) in a browser on the same computer. Use `--port 4320` for a different port. The legacy `--unit kg` flag selects Metric when the vault has no saved measurement system.
 
-**Today** groups logged sets by exercise. With **Automatic** selected, your next set starts a new session when at least one hour has passed since the latest session’s last logged set. Editing a set or saving workout notes leaves that time alone. **New workout** starts a session immediately on your next save, then resumes automatic grouping. Choose an existing session to keep adding to it until you select **Automatic** or return to Today using **Rep Journal** in the header.
+**Today** shows all sets for the local date, grouped by exercise. Choose **Log set**, pick an exercise, and enter your measurements. Come back later and the next set appears on the same day.
 
-Use the arrows to step through sessions or open **Calendar** to choose a date. The calendar outlines the selected date and fills today's date. On multi-session days, the calendar lists each session's exercises. The session picker and calendar also show the local times of the first and last sets when both are available. You can also log sets and notes on an earlier date and choose their session manually.
+After you save, the rest timer shows minutes and seconds since you opened **Log set**, including the time you spent entering measurements. When the form stays open for another set, its first measurement interaction marks that set’s time. You can turn the timer off in Rep Journal settings.
 
-Choose **Log set** to search by exercise name or alias and filter by grouped tags. Picking a starter exercise adds its Markdown note to the vault. You can also create a custom exercise from the picker. After saving a set, the form stays open for the next one. **Use last set** fills the compatible fields from the exercise's last session.
+Use the arrows to step between workout days or open **Calendar** to choose a date. You can log or correct a set on an earlier date. If several existing workout files share that date, their sets appear together and their saved notes remain individually editable.
+
+The exercise picker supports names, aliases, and grouped tags. Picking a starter exercise adds its Markdown note to the vault. You can also create a custom exercise from the picker. After saving a set, the form stays open for the next one. **Use last set** fills the compatible fields from the previous day you logged that exercise.
 
 Choose **Follow a plan** beside **Log set** on an empty day, or open **Menu → Plans** at any time. Once a plan is active, choose **Start** beside the next exercise in the plan or in the workout log to open its set form. In a superset, saving a set opens the next exercise's form. The regular **Log set** picker suggests the next exercise first, followed by the other exercises in the plan.
 
 Save a plan under your journal folder as `Plans/YYYY/YYYY-MM-DD.md` or `Plans/YYYY/YYYY-MM-DD - Title.md` to show it automatically on that date in the workout log, including dates you open from Calendar. Plans elsewhere are available through **Follow a plan** or **Menu → Plans**.
 
-Use **Edit set** to correct or delete a set in any session, and **Workout notes** to write or update that session's note. **Exercises** manages display names, aliases, measurements, grouped tags, and archived exercises. Edit [workout plans](docs/WORKOUT-PLANS.md) in your Markdown editor.
+Use **Menu → Plans → Create split** to put workout plans and rest days in a repeating order. Activate the split to see what's next on Today. The next workout waits until you finish or skip it. [Training splits and workout plan format](docs/WORKOUT-PLANS.md#repeat-plans-with-a-training-split)
+
+Use **Edit set** to correct or delete a set, and **Workout notes** to write or update a note on that day. **Exercises** manages display names, aliases, measurements, grouped tags, and archived exercises. Edit [workout plans](docs/WORKOUT-PLANS.md) in your Markdown editor.
 
 ## Progress and export
 
-Open Progress from a workout to expand that session's history and select its estimated 1RM when available. **Menu → Progress** starts at the latest session. The chart opens on **1Y**, or **Max** if the selected point is older. Use the range controls, select a point, or use **Previous** and **Next** to see the date, estimate and recorded set. Exercise history lists all recorded sets and keeps their logged units. Trophy badges identify the rep count that earned a record, such as **8-rep PR**. Search by exercise name or alias and filter by grouped tags. **Edit exercise** opens the exercise settings.
+Open Progress from a workout to expand that session's history and select its strength chart point when available. **Menu → Progress** starts at the latest session. The chart opens on **1Y**, or **Max** if the selected point is older. Use the range controls, select a point, or use **Previous** and **Next** to see the date, value and recorded set. The chart plots the mean of the Epley and Brzycki estimates for eligible sets of 2–10 reps and shades the range between them. Logged singles show the weight lifted. Exercise history lists all recorded sets and keeps their logged units. Trophy badges identify the rep count that earned a record, such as **8-rep PR**. Search by exercise name or alias and filter by grouped tags. **Edit exercise** opens the exercise settings.
 
 The 1RM chart runs locally. Obsidian embeds the svgplot WebAssembly renderer in the plugin. The standalone app serves the renderer from its local HTTP server. See [WASM source, checksum and offline verification](docs/WASM.md).
 
@@ -45,6 +49,19 @@ obsidian vault=dev-vault rep-journal:progress exercise="Barbell Bench Press" sin
 Pass an exercise name, alias, or ID. The report lists sessions newest first, with logged sets, estimated one-rep maxes where available, and the same rep-specific records as the Progress screen. The optional `since` date includes that day's sessions. Records still use the full history, including sessions before that date.
 
 The default output is text. With `format=json`, each session includes its recorded `sets` with their original units. When available, `estimatedMax.value` uses the report's `unit` and `estimatedMax.setIndex` identifies the set behind it. Both that index and the entries in `personalRecordIndices` count from zero within the session. Scripts should check that the response parses as JSON. On Windows, Obsidian can print a plain-text error and exit with status zero.
+
+### Export a Progress chart as SVG
+
+Use `format=svg` to write one standalone SVG to standard output. Redirect it to a file to view it outside Obsidian. The plugin can render the chart with its Progress view closed.
+
+```sh
+obsidian vault=dev-vault rep-journal:progress exercise="Bench Press" format=svg chart=strength range=Max > strength.svg
+obsidian vault=dev-vault rep-journal:progress exercise="Bench Press" format=svg chart=weekly-comparison > weekly.svg
+```
+
+The chart choices are `strength` (the default), `weekly-sets`, `weekly-reps`, `weekly-weight`, and `weekly-comparison`. The strength chart includes the Epley–Brzycki range. Its optional `range` accepts `1W`, `1M`, `3M`, `6M`, `1Y`, or `Max`. By default it uses the same initial range as Progress. With `since` and no explicit range, it plots all qualifying sessions.
+
+Weekly charts aggregate up to 12 Monday-starting weeks through the latest qualifying session and include intervening empty weeks. For every chart, `since=YYYY-MM-DD` filters sessions before plotting. The comparison requires recorded weight. Exports include axis labels, units, and theme colors. When automating, validate that the output parses as SVG because Obsidian can return an error message on standard output.
 
 ## Obsidian plugin
 

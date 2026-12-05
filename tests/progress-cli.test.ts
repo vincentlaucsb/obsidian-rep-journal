@@ -36,7 +36,7 @@ void test('CLI output keeps recorded sets and the full-history PR baseline in th
   assert.deepEqual(ui.sessions[0].personalRecordIndices, [1]);
   const text = await runProgressCli(params, readJournal);
   assert.match(text, /2026-11-01 \(session 1\)/);
-  assert.match(text, /Estimated 1RM: 116\.4 kg from set 1/);
+  assert.match(text, /Estimated 1RM: 114\.3 kg from set 1/);
   assert.match(text, /51\.123456 kg \(15-rep PR\)/);
   assert.doesNotMatch(text, /2026-10-14/);
 });

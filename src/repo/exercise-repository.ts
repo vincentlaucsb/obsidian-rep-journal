@@ -19,6 +19,11 @@ function noteProperties(text: string): unknown {
   return info.exists ? parseYaml(info.frontmatter) : null;
 }
 
+export function parseExerciseNote(path: string, text: string): ExerciseNote | null {
+  const exercise = readCatalogExercise(noteProperties(text));
+  return exercise ? { ...exercise, path } : null;
+}
+
 export class ExerciseRepository {
   private readonly vault: LedgerVault;
   private readonly root: string;
@@ -108,14 +113,12 @@ export class ExerciseRepository {
     return { renamed, guidesAdded, issues };
   }
 
-  async read(issues: string[] = [], readText = (file: TFile) => this.vault.cachedRead(file)): Promise<ExerciseNote[]> {
-    const paths = this.paths();
-    const exercises = await readRecords(paths, async (path) => {
-      const file = this.vault.getFileByPath(path);
-      if (!file) throw new Error('Exercise note moved while loading.');
-      const exercise = readCatalogExercise(noteProperties(await readText(file)));
-      return exercise ? { ...exercise, path } : null;
-    }, issues);
+  async read(issues: string[] = [], paths = this.paths(), readNote = async (path: string) => {
+    const file = this.vault.getFileByPath(path);
+    if (!file) throw new Error('Exercise note moved while loading.');
+    return parseExerciseNote(path, await this.vault.cachedRead(file));
+  }): Promise<ExerciseNote[]> {
+    const exercises = await readRecords(paths, readNote, issues);
     return uniqueRecords(exercises, (exercise) => exercise.id, issues).sort((a, b) => a.name.localeCompare(b.name));
   }
 

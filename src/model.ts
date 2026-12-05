@@ -140,6 +140,18 @@ export function isId(value: unknown): value is string {
   return typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value);
 }
 
+// A retry carries its original local date, even across midnight. UUIDv8 leaves
+// the first 32 bits application-defined and keeps the remaining random payload.
+export function makeDaySetId(date: string): string {
+  if (!isDate(date)) throw new Error('Choose a valid workout date.');
+  const id = makeId();
+  return date.replace(/-/g, '') + id.slice(8, 14) + '8' + id.slice(15);
+}
+
+export function daySetIdMatches(id: string, date: string): boolean {
+  return id[14] === '8' && id.slice(0, 8) === date.replace(/-/g, '');
+}
+
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

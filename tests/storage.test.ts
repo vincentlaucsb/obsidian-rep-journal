@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 import { matchesExerciseName, starterExercises } from '../src/catalog.ts';
 import { toCsv, toJson } from '../src/exports.ts';
 import { maxPlanBytes, type ExerciseEditInput } from '../src/journal-workflow.ts';
-import { createWorkout, makeId, type ExerciseDetails, type WorkoutSet } from '../src/model.ts';
+import { createWorkout, localDate, makeDaySetId, makeId, parseWorkout, type ExerciseDetails, type WorkoutSet } from '../src/model.ts';
 import { normalizeJournalFolder, parseJournalFolder } from '../src/journal-paths.ts';
 import { createObsidianJournalAdapter } from '../src/obsidian-journal-adapter.ts';
 import { MemoryVault } from './fixtures/obsidian.ts';
@@ -156,18 +157,24 @@ void test('the native workout log uses the vault repository without writing on s
 
   await adapter.refreshAutomaticCsv();
   assert.match(await vault.adapter.read('Rep Journal/Exports/rep-journal.csv'), /Row/);
-  const { selected, sessions, unit } = await adapter.readProgress(bench.id);
+  const { selected, sessions, trend, unit } = await adapter.readProgress(bench.id);
   assert.deepEqual(selected?.aliases, ['Bench']);
   assert.equal(unit, 'lb');
   assert.deepEqual(sessions.map(({ id, sets }) => ({ id, sets })), [{ id: first.workout.id, sets: ['8 reps · 99.21 lb'] }]);
-  assert.ok((sessions[0].estimatedMax ?? 0) > 125);
+  const weight = 45 / 0.45359237;
+  const epley = weight * (1 + 8 / 30);
+  const brzycki = weight * 36 / (37 - 8);
+  const estimate = (epley + brzycki) / 2;
+  assert.deepEqual(trend[0].formulas, { epley, brzycki });
+  assert.equal(sessions[0].estimatedMax, estimate);
   const data = await repository.read();
   assert.equal(await vault.adapter.read(await adapter.saveExport('csv')), toCsv(data));
   assert.equal(await vault.adapter.read(await adapter.saveExport('json')), toJson(data));
   const context = { from: journal.today, to: journal.today, goal: 'Build strength', equipment: 'Rack', daysPerWeek: 3, includeNotes: false };
   const preview = await adapter.prepareContext(context);
   assert.match(preview, /"goal": "Build strength"/);
-  assert.match(preview, /"latestEstimated1RM"/);
+  assert.match(preview, /mean of the Epley and Brzycki estimates/);
+  assert.ok(preview.includes(`"value": ${estimate}`));
   await assert.rejects(adapter.prepareContext({ ...context, daysPerWeek: 8 }), /Days per week/);
 
   const idle = { ...append.workout, sets: append.workout.sets.map((set) => ({
@@ -501,7 +508,7 @@ void test('automatic CSV serializes overlapping refreshes and can retry a failed
     await write(target, text);
   };
 
-  const retry = repository.refreshAutomaticCsv();
+  const retry = repository.refreshAutomaticCsv({ reading: repository.read() });
   await writing;
   const edited = { ...set, reps: 6 };
   await repository.saveWorkout(date, { kind: 'edit', original: set, set: edited }, saved);
@@ -511,7 +518,7 @@ void test('automatic CSV serializes overlapping refreshes and can retry a failed
   resumeWrite();
   await next;
   assert.equal(writes.length, 2);
-  assert.equal(await vault.adapter.read(path), toCsv(await repository.read()));
+  assert.equal(await vault.adapter.read(path), toCsv(await repository.read({ fresh: true })));
   assert.match(writes[1], /,6,"weight",60,"kg",/);
 });
 
@@ -543,13 +550,22 @@ void test('native set saves reuse ledger bodies and validate hidden JSON changes
   const reads: string[] = [];
   const read = vault.adapter.read;
   vault.adapter.read = (target) => { reads.push(target); return read(target); };
+  const records = [exercise.path, historical.path, target.path].sort();
+  const recordReads = () => reads.splice(0).filter((path) => records.includes(path)).sort();
+  await adapter.loadJournal(true);
+  await csvUpdate();
+  assert.deepEqual(recordReads(), records);
+  assert.deepEqual(stats.splice(0).sort(), records);
+  await adapter.loadJournal();
+  assert.deepEqual(recordReads(), []);
+  assert.deepEqual(stats.splice(0).sort(), records);
   const saved = await adapter.saveSet({ date, selectedDate: true, workoutId: target.workout.id, exerciseId: exercise.id,
     setId: makeId(), values: { weight: 65, reps: 6 } }, 'lb');
   await csvUpdate();
-  assert.deepEqual(reads.filter((entry) => entry === exercise.path || entry === historical.path).sort(), [exercise.path, historical.path].sort());
-  assert.equal(reads.filter((entry) => entry === target.path).length, 2);
+  // The workout is processed atomically, then the export verifies its committed bytes.
+  assert.deepEqual(recordReads(), [target.path]);
   assert.equal(stats.filter((entry) => entry === historical.path).length, 2);
-  assert.equal(await read(path), toCsv(await repository.read()));
+  assert.equal(await read(path), toCsv(await repository.read({ fresh: true })));
 
   const process = vault.adapter.process;
   const historicalWorkout = { ...historical.workout, sets: [{ ...historical.workout.sets[0], reps: 7 }] };
@@ -560,7 +576,7 @@ void test('native set saves reuse ledger bodies and validate hidden JSON changes
   await adapter.editWorkout({ date, workoutId: saved.workout.id, change: { kind: 'notes', original: '', value: 'New note' } });
   await csvUpdate();
   const complete = await read(path);
-  assert.equal(complete, toCsv(await repository.read()));
+  assert.equal(complete, toCsv(await repository.read({ fresh: true })));
   assert.match(complete, /,7,"weight",60,"lb",/);
 
   vault.adapter.process = async (target, transform) => {
@@ -572,6 +588,150 @@ void test('native set saves reuse ledger bodies and validate hidden JSON changes
   assert.equal(errors.length, 1);
   assert.equal(await read(path), complete);
 });
+
+for (const desktop of [true, false]) {
+  void test(`${desktop ? 'Desktop' : 'Mobile'} appends to an open session with two foreground body reads and checks synced history`,
+    () => checkOpenSessionReads(desktop));
+}
+
+void test('an empty native day opens and logs ten sets and a retry without historical or unrelated exercise reads', async () => {
+  const vault = new MemoryVault();
+  const repository = new LedgerRepository(vault);
+  const exercise = await repository.saveExercise(details);
+  for (let index = 0; index < 12; index++) await repository.saveExercise({ ...details, name: `Exercise ${index}`, aliases: [] });
+  const date = localDate();
+  const historical = await repository.saveWorkout('2001-01-01', { kind: 'notes', original: '', value: 'Old workout' });
+  const filename = `Rep Journal/Workouts/${date.slice(0, 4)}/${date}-day.json`;
+  const bodies: string[] = [];
+  const metadata: string[] = [];
+  const read = vault.adapter.read;
+  const process = vault.adapter.process;
+  const list = vault.adapter.list;
+  const exists = vault.adapter.exists;
+  vault.adapter.read = (path) => { bodies.push(path); return read(path); };
+  vault.adapter.process = (path, update) => { bodies.push(path); return process(path, update); };
+  vault.adapter.list = (path) => { metadata.push(path); return list(path); };
+  vault.adapter.exists = (path) => { metadata.push(path); return exists(path); };
+
+  let unlockHistory = () => {};
+  const history = new Promise<void>((resolve) => { unlockHistory = resolve; });
+  let showPreview = () => {};
+  const preview = new Promise<void>((resolve) => { showPreview = resolve; });
+  const adapter = createObsidianJournalAdapter(vault, repository, {
+    vaultKey: 'native-day', weightUnit: () => 'lb', deferHistoryRead: () => history,
+    reportExportError: (error) => assert.fail(String(error)), openExerciseNote: () => undefined,
+  });
+  let automatic: Promise<void> | undefined;
+  const refresh = repository.refreshAutomaticCsv.bind(repository);
+  repository.refreshAutomaticCsv = (source) => automatic = refresh(source);
+  const loading = adapter.loadJournal(true, (data) => {
+    assert.deepEqual(data.workouts, []);
+    assert.equal(data.exercises.length, 13);
+    assert.ok(!bodies.includes(historical.path));
+    showPreview();
+  });
+  await preview;
+  const input = { date, workoutId: null, dayLog: true, exerciseId: exercise.id, setId: makeDaySetId(date), values: { weight: 85, reps: 5 } };
+  let final;
+  for (let count = 1; count <= 10; count++) {
+    input.setId = makeDaySetId(date);
+    bodies.length = metadata.length = 0;
+    final = await adapter.saveSet(input, 'lb', true);
+    assert.equal(final.path, filename);
+    assert.equal(final.workout.sets.length, count);
+    assert.deepEqual(bodies, count === 1 ? [exercise.path] : [exercise.path, filename]);
+    assert.deepEqual(metadata, [filename]);
+  }
+  bodies.length = metadata.length = 0;
+  const replay = await adapter.saveSet(input, 'lb', false);
+  assert.deepEqual(replay.workout, final?.workout);
+  assert.deepEqual(bodies, [exercise.path, filename]);
+  assert.deepEqual(metadata, [filename]);
+  await assert.rejects(adapter.saveSet({ ...input, values: { weight: 90, reps: 5 } }, 'lb', false), /already in use/);
+  assert.deepEqual(parseWorkout(await read(historical.path)), historical.workout);
+
+  const before = await read(filename);
+  await vault.adapter.write(filename, before.replace('"value": 85', '"value": 86'));
+  const synced = (await adapter.readWorkoutFiles?.([filename]))?.files[0]?.workout.sets[0]?.load;
+  assert.deepEqual(synced, { mode: 'weight', value: 86, unit: 'lb' });
+  const saved = await adapter.saveSet({ ...input, setId: makeDaySetId(date) }, 'lb', true);
+  assert.deepEqual(saved.workout.sets[0]?.load, synced);
+  unlockHistory();
+  await loading;
+  await saved.checkedRecords;
+  await automatic;
+  assert.equal(await read('Rep Journal/Exports/rep-journal.csv'), toCsv(await repository.read({ fresh: true })));
+});
+
+async function checkOpenSessionReads(desktop: boolean) {
+  const vault = new MemoryVault();
+  const metadata: string[] = [];
+  const repository = new LedgerRepository(vault, undefined, desktop ? async (path) => {
+    metadata.push(path);
+    return vault.diskStat(path);
+  } : undefined);
+  const exercise = await repository.saveExercise(details);
+  const date = localDate();
+  const set: WorkoutSet = { id: makeId(), exerciseId: exercise.id, exerciseName: exercise.name, reps: 5,
+    load: { mode: 'weight', value: 70, unit: 'lb' }, warmup: false };
+  const historical = await repository.saveWorkout('2001-01-01', { kind: 'add', set });
+  const target = await repository.saveWorkout(date, { kind: 'notes', original: '', value: 'Gym' });
+  const adapter = createObsidianJournalAdapter(vault, repository, {
+    deferHistoryRead: () => setImmediate(), vaultKey: 'test-vault', weightUnit: () => 'lb',
+    reportExportError: (error) => assert.fail(String(error)), openExerciseNote: () => undefined,
+  });
+  let automatic: Promise<void> | undefined;
+  const refresh = repository.refreshAutomaticCsv.bind(repository);
+  repository.refreshAutomaticCsv = (source) => automatic = refresh(source);
+  const read = vault.adapter.read;
+  const bodies: string[] = [];
+  vault.adapter.read = (path) => { bodies.push(path); return read(path); };
+  const process = vault.adapter.process;
+  vault.adapter.process = (path, update) => { bodies.push(path); return process(path, update); };
+  const list = vault.adapter.list;
+  vault.adapter.list = (path) => { metadata.push(path); return list(path); };
+  const exists = vault.adapter.exists;
+  vault.adapter.exists = (path) => { metadata.push(path); return exists(path); };
+
+  await adapter.loadJournal(true, (today) => {
+    assert.equal(today.workouts[0]?.workout.id, target.workout.id);
+    assert.ok(!bodies.includes(historical.path));
+    assert.ok(!metadata.includes(historical.path.substring(0, historical.path.lastIndexOf('/'))));
+  });
+  await automatic;
+  // An unrelated same-length edit generates no notification in this fixture.
+  await vault.adapter.write(historical.path, (await read(historical.path)).replace('"value": 70', '"value": 90'));
+  const input = { date, workoutId: target.workout.id, automaticSession: true, exerciseId: exercise.id,
+    setId: makeId(), values: { weight: 80, reps: 5 } };
+  for (const weight of [80, 95]) {
+    input.setId = makeId();
+    input.values.weight = weight;
+    bodies.length = metadata.length = 0;
+    const saved = await adapter.saveSet(input, 'lb', true);
+    assert.deepEqual(bodies, [exercise.path, target.path]);
+    assert.equal(metadata.length, 3); // Exists, root list and the current year's directory.
+    assert.ok(saved.checkedRecords);
+    const records = await saved.checkedRecords;
+    assert.equal(records[saved.workout.id]?.includes(input.setId) ?? false, weight === 95);
+    await automatic;
+    assert.equal(await read('Rep Journal/Exports/rep-journal.csv'), toCsv(await repository.read({ fresh: true })));
+  }
+  const retry = await adapter.saveSet(input, 'lb', false);
+  assert.equal(retry.workout.sets.length, 2);
+  const other = await repository.saveWorkout(date, { kind: 'notes', original: '', value: 'Later session' });
+  const next = await adapter.saveSet({ ...input, setId: makeId() }, 'lb', true);
+  assert.equal(next.workout.id, other.workout.id);
+  assert.ok(next.checkedRecords);
+  await automatic;
+
+  bodies.length = metadata.length = 0;
+  const pinned = await adapter.saveSet({ ...input, automaticSession: false, setId: makeId() }, 'lb', true);
+  assert.equal(pinned.workout.id, target.workout.id);
+  assert.deepEqual(bodies, [exercise.path, target.path]);
+  assert.deepEqual(metadata, []);
+  await automatic;
+  assert.equal(await read('Rep Journal/Exports/rep-journal.csv'), toCsv(await repository.read({ fresh: true })));
+}
 
 void test('native CSV rereads hidden workouts when the vault cannot prove their revision', async () => {
   const vault = new MemoryVault();
@@ -586,14 +746,22 @@ void test('native CSV rereads hidden workouts when the vault cannot prove their 
   const stat = vault.adapter.stat;
   vault.adapter.stat = (path) => path === historical.path ? Promise.resolve(originalStats) : stat(path);
 
+  const adapter = createObsidianJournalAdapter(vault, repository, {
+    vaultKey: 'mobile', weightUnit: () => 'lb', reportExportError: (error) => assert.fail(String(error)), openExerciseNote: () => undefined,
+  });
+  const first = await adapter.loadJournal();
+  const second = await adapter.loadJournal();
+  assert.equal(first.workouts[0].workout, second.workouts[0].workout);
   const snapshot = await repository.readWorkoutSnapshot();
   const saved = await repository.saveWorkout(date, { kind: 'notes', original: 'First', value: 'Edited' }, target);
   const previous = await vault.adapter.read(historical.path);
   await vault.adapter.write(historical.path, previous.replace('"reps": 8', '"reps": 9'));
   assert.deepEqual(await vault.adapter.stat(historical.path), originalStats);
   await repository.refreshAutomaticCsv({ snapshot, saved });
+  const updated = await adapter.loadJournal();
+  assert.equal(updated.workouts[0].workout.sets[0].reps, 9);
   const text = await vault.adapter.read('Rep Journal/Exports/rep-journal.csv');
-  assert.equal(text, toCsv(await repository.read()));
+  assert.equal(text, toCsv(await repository.read({ fresh: true })));
   assert.match(text, /,9,"weight",60,"lb",/);
 });
 

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { stringify } from 'yaml';
 import { changeWorkout, createWorkout, exerciseFrontmatter, localDate, makeId, parseWorkout } from '../../src/model.ts';
 import { startStandalone } from '../../scripts/standalone-server.ts';
-import { journalSettingsFile } from '../../src/journal-paths.ts';
+import { dayWorkoutPath, journalFolder, journalSettingsFile } from '../../src/journal-paths.ts';
 import { test } from './obsidian.ts';
 
 test('displays preferred cardio units and edits recorded values in their original units', async ({ obsidian: { page, vault } }) => {
@@ -53,7 +53,8 @@ test('displays preferred cardio units and edits recorded values in their origina
   await expect(journal.locator('.session-reference').first().getByRole('listitem').last()).toContainText('4.25 mi');
   await journal.getByRole('button', { name: '← Workout log', exact: true }).click();
   await expect(journal.getByText('4.25 mi', { exact: true })).toBeVisible();
-  const [, logged] = parseWorkout(await readFile(join(vault, path), 'utf8')).sets;
+  expect(parseWorkout(await readFile(join(vault, path), 'utf8')).sets).toEqual([updated]);
+  const [logged] = parseWorkout(await readFile(join(vault, dayWorkoutPath(journalFolder, date)), 'utf8')).sets;
   expect(logged.distance).toEqual({ value: 4.251, unit: 'mi' });
   expect(logged).not.toHaveProperty('elevationGain');
 });

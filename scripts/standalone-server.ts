@@ -1,5 +1,6 @@
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
+import { watch, type FSWatcher } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { resolve } from 'node:path';
@@ -8,21 +9,23 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { build, transform } from 'esbuild';
 import { readContextOptions, workoutContext } from '../src/exports.ts';
-import { journalFolder, parseJournalSettings, readMeasurementSystem } from '../src/journal-paths.ts';
+import { isWorkoutFilePath, journalFolder, parseJournalSettings, readMeasurementSystem, readRestTimerEnabled } from '../src/journal-paths.ts';
 import { exerciseProgress, workoutStarters } from '../src/journal-workflow.ts';
 import { errorMessage, isId, isRecord, isUnit, localDate, type WeightUnit } from '../src/model.ts';
 import { DatedPlanRepository, PlanPickerRepository } from '../src/repo/plan-repository.ts';
 import type { RecordRevisions } from '../src/repo/workout-snapshot.ts';
+import { LedgerRecordCache } from '../src/repo/record-cache.ts';
 import { defaultMeasurementSystem, isMeasurementSystem, journalWeightUnit } from '../src/units.ts';
-import { listWorkoutFiles, readImportVault, readJournalFolder, readJournalSettingsBytes, resolveImportVaultRoot, updateJournalSettings } from './import-vault.ts';
+import { readImportVault, readJournalFolder, readJournalSettingsBytes, resolveImportVaultRoot, updateJournalSettings } from './import-vault.ts';
 import { svelteNotices, sveltePlugin } from './svelte-esbuild.ts';
 import {
-  addStandaloneStarter, editStandaloneExercise, editStandaloneWorkout, listStandaloneDatedPlans, listStandalonePlans, readStandalonePlan, refreshStandaloneCsv, saveStandaloneExport,
-  saveStandaloneSet,
+  addStandaloneStarter, editStandaloneExercise, editStandaloneWorkout, listStandaloneDatedPlans, listStandalonePlans, readStandalonePlan, readStandaloneRecords, readStandaloneWorkoutFiles, refreshStandaloneCsv, rememberStandaloneExercises, saveStandaloneExport,
+  saveStandaloneSet, standaloneSplits,
 } from './standalone-vault.ts';
 
 const host = '127.0.0.1';
-const postRoutes = new Set(['/api/sets', '/api/workout-edits', '/api/exercises', '/api/exports', '/api/context', '/api/settings']);
+const postRoutes = new Set(['/api/sets', '/api/workout-edits', '/api/exercises', '/api/exports', '/api/context', '/api/settings',
+  '/api/splits', '/api/split-rotation', '/api/workout-changes']);
 const assets = new Map([
   ['/', { file: 'standalone/index.html', type: 'text/html' }],
   ['/bootstrap.js', { file: 'standalone/bootstrap.ts', type: 'text/javascript' }],
@@ -68,13 +71,17 @@ async function readJson(request: IncomingMessage): Promise<unknown> {
 export async function startStandalone(vault: string, port = 4317, unit: WeightUnit = 'lb') {
   const root = await resolveImportVaultRoot(vault);
   const folder = await readJournalFolder(root);
-  async function loadMeasurementSystem() {
+  async function loadDisplaySettings() {
     const bytes = await readJournalSettingsBytes(root);
-    return readMeasurementSystem(bytes ? parseJournalSettings(bytes.toString('utf8')) : {}, defaultMeasurementSystem(unit));
+    const settings = bytes ? parseJournalSettings(bytes.toString('utf8')) : {};
+    return { measurementSystem: readMeasurementSystem(settings, defaultMeasurementSystem(unit)), restTimerEnabled: readRestTimerEnabled(settings) };
   }
-  const store = { root, read: (revisions?: RecordRevisions) => readImportVault(root, folder, revisions) };
+  const loadMeasurementSystem = async () => (await loadDisplaySettings()).measurementSystem;
+  const records = new LedgerRecordCache();
+  const store = { root, folder, records, read: (revisions?: RecordRevisions) => readImportVault(root, folder, revisions, records) };
   const plans = new DatedPlanRepository(folder);
   const planPicker = new PlanPickerRepository(folder);
+  const splits = standaloneSplits(root, folder);
   const hash = createHash('sha256').update(root);
   if (folder !== journalFolder) hash.update('\0').update(folder);
   const vaultKey = hash.digest('hex').slice(0, 24);
@@ -89,7 +96,6 @@ export async function startStandalone(vault: string, port = 4317, unit: WeightUn
       throw error;
     }
   }
-  await refreshAutomaticCsv().catch(() => undefined);
   let authority = '';
   const server = createServer((request, response) => {
     void handle(request, response).catch((error: unknown) => {
@@ -97,6 +103,59 @@ export async function startStandalone(vault: string, port = 4317, unit: WeightUn
       else response.end();
     });
   });
+  const workoutsFolder = `${folder}/Workouts`;
+  const workoutFolderParts = workoutsFolder.split('/');
+  const workoutChanges = new Map<string, number>();
+  let workoutCursor = 0;
+  let resetWorkoutCursor = 0;
+  let workoutWatcher: FSWatcher | undefined;
+  function watchWorkouts() {
+    try {
+      workoutWatcher = watch(resolve(root, workoutsFolder), { recursive: true, persistent: false }, (_event, filename) => {
+        const relative = filename?.split('\\').join('/');
+        const path = `${workoutsFolder}/${relative}`;
+        if (relative && isWorkoutFilePath(path, folder)) {
+          workoutChanges.delete(path);
+          workoutChanges.set(path, ++workoutCursor);
+          if (workoutChanges.size > 512) {
+            const oldest = workoutChanges.keys().next().value;
+            if (oldest !== undefined) {
+              resetWorkoutCursor = Math.max(resetWorkoutCursor, workoutChanges.get(oldest) ?? 0);
+              workoutChanges.delete(oldest);
+            }
+          }
+        } else if (!relative || /^\d{4}$/.test(relative)) {
+          resetWorkoutCursor = ++workoutCursor;
+        }
+      });
+    } catch {
+      // Watch the nearest existing parent until Workouts is created.
+      workoutWatcher = undefined;
+      for (let depth = workoutFolderParts.length - 1; depth >= 0; depth--) {
+        try {
+          const parent = watch(resolve(root, ...workoutFolderParts.slice(0, depth)), { persistent: false }, (_event, filename) => {
+            if (workoutWatcher !== parent || (filename !== null && filename !== workoutFolderParts[depth])) return;
+            resetWorkoutCursor = ++workoutCursor;
+            parent.close();
+            watchWorkouts();
+          });
+          workoutWatcher = parent;
+          break;
+        } catch {
+          // This parent may also be missing.
+        }
+      }
+    }
+    const watcher = workoutWatcher;
+    watcher?.on('error', () => {
+      watcher.close();
+      if (workoutWatcher === watcher) {
+        workoutWatcher = undefined;
+        resetWorkoutCursor = ++workoutCursor;
+      }
+    });
+  }
+  server.once('close', () => workoutWatcher?.close());
 
   async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
     if (request.headers.host !== authority) {
@@ -110,9 +169,27 @@ export async function startStandalone(vault: string, port = 4317, unit: WeightUn
         return;
       }
       const input = await readJson(request);
-      if (url.pathname === '/api/settings') {
-        if (!isRecord(input) || !isMeasurementSystem(input.measurementSystem)) throw new Error('Choose Metric or Imperial.');
-        await updateJournalSettings(root, { measurementSystem: input.measurementSystem });
+      if (url.pathname === '/api/workout-changes') {
+        if (!isRecord(input) || !Array.isArray(input.paths) || !input.paths.every((path): path is string => typeof path === 'string')) {
+          throw new Error('Choose workout files.');
+        }
+        json(response, 200, await readStandaloneWorkoutFiles(root, folder, input.paths));
+      } else if (url.pathname === '/api/splits') {
+        json(response, 200, await splits.create(input));
+      } else if (url.pathname === '/api/split-rotation') {
+        json(response, 200, await splits.save(input));
+      } else if (url.pathname === '/api/settings') {
+        if (!isRecord(input)) throw new Error('Invalid journal settings.');
+        const changes: Record<string, unknown> = {};
+        if ('restTimerEnabled' in input) {
+          if (typeof input.restTimerEnabled !== 'boolean') throw new Error('Invalid rest timer setting.');
+          changes.restTimerEnabled = input.restTimerEnabled;
+        }
+        if ('measurementSystem' in input || !('restTimerEnabled' in input)) {
+          if (!isMeasurementSystem(input.measurementSystem)) throw new Error('Choose Metric or Imperial.');
+          changes.measurementSystem = input.measurementSystem;
+        }
+        await updateJournalSettings(root, changes);
         json(response, 200, {});
       }
       else if (url.pathname === '/api/workout-edits') {
@@ -144,12 +221,22 @@ export async function startStandalone(vault: string, port = 4317, unit: WeightUn
     } else if (request.method !== 'GET') {
       json(response, 405, { error: 'Unsupported request.' });
     } else if (url.pathname === '/api/workout-files') {
-      json(response, 200, await listWorkoutFiles(root, folder));
-    } else if (url.pathname === '/api/journal') {
-      const { data } = await store.read();
-      const datedPlans = await listStandaloneDatedPlans(root, folder, data, plans);
-      const measurementSystem = await loadMeasurementSystem();
-      json(response, 200, { ...data, datedPlans, starters: workoutStarters(data), today: localDate(), unit: journalWeightUnit(measurementSystem), measurementSystem, vaultKey });
+      if (!workoutWatcher) watchWorkouts();
+      const since = Number(url.searchParams.get('since'));
+      const paths = since < resetWorkoutCursor || since > workoutCursor ? null
+        : [...workoutChanges].filter(([, sequence]) => sequence > since).map(([path]) => path);
+      json(response, 200, { cursor: workoutCursor, paths });
+    } else if (url.pathname === '/api/journal' || url.pathname === '/api/journal/today') {
+      const today = localDate();
+      const preview = url.pathname === '/api/journal/today';
+      const [{ data }, settings] = await Promise.all([
+        preview ? readImportVault(root, folder, undefined, records, today) : store.read(), loadDisplaySettings(),
+      ]);
+      if (!data.issues.length) rememberStandaloneExercises(store, data.exercises);
+      const datedPlans = preview ? [] : await listStandaloneDatedPlans(root, folder, data, plans);
+      json(response, 200, { ...data, datedPlans, starters: workoutStarters(data), today, unit: journalWeightUnit(settings.measurementSystem), ...settings, vaultKey });
+    } else if (url.pathname === '/api/records') {
+      json(response, 200, await readStandaloneRecords(store));
     } else if (url.pathname === '/api/exports') {
       json(response, 200, { automaticCsvError });
     } else if (url.pathname === '/api/progress') {
@@ -160,6 +247,8 @@ export async function startStandalone(vault: string, port = 4317, unit: WeightUn
       json(response, 200, exerciseProgress(data, exerciseId, journalWeightUnit(system), system));
     } else if (url.pathname === '/api/plans') {
       json(response, 200, await listStandalonePlans(root, folder, planPicker));
+    } else if (url.pathname === '/api/splits') {
+      json(response, 200, await splits.load());
     } else if (url.pathname === '/api/plan') {
       json(response, 200, await readStandalonePlan(store, folder, url.searchParams.get('path') ?? ''));
     } else if (url.pathname === '/app.js') {
@@ -195,9 +284,11 @@ export async function startStandalone(vault: string, port = 4317, unit: WeightUn
       server.removeListener('error', reject);
       const address = server.address();
       if (address && typeof address !== 'string') authority = `${host}:${address.port}`;
+      watchWorkouts();
       resolveListening();
     });
   });
+  void refreshAutomaticCsv().catch(() => undefined);
   return { server, origin: `http://${authority}` };
 }
 

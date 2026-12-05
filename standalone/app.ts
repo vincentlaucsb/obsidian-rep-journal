@@ -1,39 +1,53 @@
 import { mount, unmount } from 'svelte';
 import PlanView from './PlanView.svelte';
 import type { RenderPlanMarkdown } from './plan-view.ts';
-import type { LineChartOptions } from 'svgplot-wasm';
+import type { BarChartOptions, LineChartOptions } from 'svgplot-wasm';
 import { exactRepRecordIds } from '../src/analytics.ts';
-import { compareWorkouts, describeDistance, describeElevationGain, describeWeight, distanceUnits, elevationUnits, setMeasurements,
+import { compareWorkouts, describeDistance, describeElevationGain, describeWeight, distanceUnits, elevationUnits, localDate, makeDaySetId, setMeasurements,
   type ExerciseChoice, type ExerciseNote, type ExerciseTag, type LedgerData, type LoadMode, type Measurement, type TagGroup,
-  type WeightUnit, type Workout, type WorkoutSet } from '../src/model.ts';
+  type WeightUnit, type Workout, type WorkoutFile, type WorkoutSet } from '../src/model.ts';
 import type { ContextOptions, ExportFormat } from '../src/exports.ts';
 import type { exerciseProgress, ExerciseEditInput, LogSetInput, PlanNote, WorkoutEditInput, WorkoutSaveResult } from '../src/journal-workflow.ts';
-import { automaticWorkout, latestWorkout } from '../src/journal-workflow.ts';
+import { WorkoutDays, setsOnDay, type DaySet } from './workout-days.ts';
 import type { DatedPlanNote } from '../src/repo/plan-repository.ts';
 import type { parseWorkoutPlan } from '../src/workout-plan.ts';
+import { currentSplit, splitExpectation, type SplitCommand, type SplitDraft, type SplitNote, type SplitSnapshot } from '../src/training-split.ts';
 import { WorkoutNoteDrafts } from './drafts.js';
 import { createExportScreen } from './export-screen.ts';
 import { lucideIcon } from './icons.js';
 import { plannedExercise, PlanUses, type PlanUse } from './plan-uses.ts';
+import { renderSplitBuilder, renderSplitCard, renderSplitMenu, type SplitBuilder } from './split-screen.ts';
 import { mountStrengthChart } from './strength-chart.js';
+import { mountWeeklyVolumeChart, type WeeklyVolumeMetric } from './weekly-volume-chart.ts';
 import { convertDistance, convertWeight, displayUnits, entryUnits, isMeasurementSystem, journalWeightUnit, type MeasurementSystem, type MeasurementUnits } from '../src/units.ts';
+
+type JournalData = LedgerData & { starters: ExerciseChoice[]; today: string; unit: WeightUnit; measurementSystem: MeasurementSystem; restTimerEnabled: boolean; vaultKey: string; datedPlans: DatedPlanNote[] };
 
 export interface JournalAdapter {
   mountSyncIndicator?(nav: HTMLElement): () => void;
-  watchWorkoutFiles?(onArrival: (paths: string[]) => Promise<void>): () => void;
+  watchWorkoutFiles?(onChange: (paths: string[] | null) => Promise<void>): () => void;
+  readWorkoutFiles?(paths: string[]): Promise<{ files: WorkoutFile[]; unreadable: string[] }>;
+  watchSplits?(refresh: () => void): () => void;
   renderPlanMarkdown?: RenderPlanMarkdown;
-  loadJournal(): Promise<LedgerData & { starters: ExerciseChoice[]; today: string; unit: WeightUnit; measurementSystem: MeasurementSystem; vaultKey: string; datedPlans: DatedPlanNote[] }>;
+  loadJournal(refreshCsv?: boolean, openToday?: (today: JournalData) => void): Promise<JournalData>;
   saveMeasurementSystem?(system: MeasurementSystem): Promise<void>;
+  saveRestTimerEnabled?(enabled: boolean): Promise<void>;
   enablePopover(): Promise<void>;
   listPlans(): Promise<PlanNote[]>;
+  loadSplits(): Promise<SplitSnapshot>;
+  createSplit(draft: SplitDraft): Promise<SplitSnapshot>;
+  saveSplit(command: SplitCommand): Promise<SplitSnapshot>;
   readPlan(path: string): Promise<ReturnType<typeof parseWorkoutPlan>>;
   makeSetId(): string;
-  saveSet(input: LogSetInput, unit: WeightUnit): Promise<WorkoutSaveResult>;
+  saveSet(input: LogSetInput, unit: WeightUnit, firstAttempt?: boolean): Promise<WorkoutSaveResult & {
+    checkedRecords?: Promise<Record<string, string[]>>;
+  }>;
   editWorkout(input: WorkoutEditInput): Promise<WorkoutSaveResult>;
   saveExercise(input: ExerciseEditInput, unit: WeightUnit): Promise<ExerciseNote>;
   addStarter(id: string): Promise<ExerciseNote>;
   readProgress(exerciseId: string | null): Promise<ReturnType<typeof exerciseProgress>>;
   drawStrengthChart?(host: HTMLElement, options: LineChartOptions): Promise<SVGSVGElement>;
+  drawWeeklyVolumeChart?(host: HTMLElement, options: BarChartOptions): Promise<SVGSVGElement>;
   saveExport(format: ExportFormat): Promise<string>;
   refreshAutomaticCsv(): Promise<void>;
   readAutomaticCsvError?(): Promise<string | undefined>;
@@ -42,6 +56,7 @@ export interface JournalAdapter {
 }
 
 export interface MountedJournal {
+  interactive: Promise<void>;
   ready: Promise<void>;
   showToday(): Promise<void>;
   openProgress(exerciseId?: string): Promise<void>;
@@ -51,6 +66,7 @@ export interface MountedJournal {
   refreshVaultNotes(): Promise<void>;
   refreshWorkoutFiles(paths: string[]): Promise<void>;
   setMeasurementSystem(system: MeasurementSystem): void;
+  setRestTimerEnabled(enabled: boolean): void;
   dispose(): void;
 }
 
@@ -58,41 +74,37 @@ export type CreateJournalElement = <Tag extends keyof HTMLElementTagNameMap>(tag
 
 type Screen = 'log' | 'calendar' | 'plans' | 'plan' | 'entry' | 'edit-set' | 'exercises' | 'edit-exercise' | 'progress' | 'export' | 'settings';
 type EditorOrigin = 'exercises' | 'progress' | 'entry';
-type JournalData = Awaited<ReturnType<JournalAdapter['loadJournal']>>;
 type ProgressReport = Awaited<ReturnType<JournalAdapter['readProgress']>>;
 type SetInputs = LogSetInput['values'];
 type ExistingWorkoutChange = Extract<WorkoutEditInput, { workoutId: string }>['change'];
 type Attributes = Record<string, string | number | undefined>;
 type Action = () => void | Promise<void>;
-type ReviewedPlan = PlanNote & { result?: ReturnType<typeof parseWorkoutPlan>; error?: string };
+type ReviewedPlan = PlanNote & { result?: ReturnType<typeof parseWorkoutPlan>; error?: string; splitAttempt?: string };
 type Picker = { search: string; tags: Set<string> };
 type Suggestion = { rank: number; label: string; status: 'next' | 'planned' };
 
 interface Entry {
+  loggedAt?: string;
+  attempted?: boolean;
   exerciseId?: string;
   setId: string;
   planUse?: PlanUse;
   date: string;
   selectedDate: boolean;
-  automaticSession: boolean;
-  workoutId: string | null;
   picker: Picker;
 }
 
 interface JournalState {
   journal: JournalData | null;
   date: string | null;
-  selected: string | null;
-  sessionMode: 'automatic' | 'manual' | 'new';
   screen: Screen;
   review: ReviewedPlan | null;
   saving: boolean;
   calendarMonth: Date;
-  calendarDay: string | null;
   plans?: PlanNote[];
   planError?: string;
   entry?: Entry;
-  setEditor?: { session: Workout; set: WorkoutSet; name: string; setNumber: number; sessionName: string };
+  setEditor?: { session: Workout; set: WorkoutSet; name: string; setNumber: number };
   exerciseEditor?: { exercise: ExerciseNote | null; id: string; unit: WeightUnit; from: EditorOrigin; initialName: string };
   exerciseSearch?: string;
 }
@@ -104,13 +116,6 @@ function message(error: unknown): string {
 function required<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error('The journal view is not ready.');
   return value;
-}
-
-function findLast<T>(values: readonly T[], matches: (value: T) => boolean): T | undefined {
-  for (let index = values.length - 1; index >= 0; index--) {
-    const value = values[index];
-    if (matches(value)) return value;
-  }
 }
 
 function inputFor(form: HTMLFormElement, measurement: Measurement): HTMLInputElement {
@@ -125,14 +130,21 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
   const standalone = root.classList.contains('rep-journal-standalone');
   let mounted = true;
   let refreshVersion = 0;
+  let loadingHistory = false;
+  let historyError: string | undefined;
+  let markInteractive!: () => void;
+  const interactive = new Promise<void>((resolve) => { markInteractive = resolve; });
   let showTodayPending = false;
   let vaultNotesRefreshPending = false;
   let vaultNotesRefreshRunning = false;
   let updateExerciseList: (() => void) | undefined;
+  let updateEntryAfterLoad: (() => void) | undefined;
+  const exercisesSavedDuringLoad = new Map<string, ExerciseNote>();
   let updateCalendarWorkouts: (() => void) | undefined;
   let progressVersion = 0;
   let planPickerVersion = 0;
   let disposeStrengthChart: (() => void) | undefined;
+  let disposeWeeklyVolumeChart: (() => void) | undefined;
   let disposePlanView: (() => void) | undefined;
   let disposeEntryNotes: (() => void) | undefined;
   let disposeExportScreen: (() => void) | undefined;
@@ -140,13 +152,27 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
   let personalRecordSetIds: Record<string, string[]> = {};
   let restoredPlanUses: Promise<PlanUses> | undefined;
   let planUses: PlanUses;
+  let splits: SplitSnapshot = { notes: [], state: null };
+  let splitDraft: SplitBuilder | undefined;
+  let splitError = '';
+  let splitBusy = false;
+  let splitReadVersion = 0;
+  let splitPlan: { attempt: string; path: string; plan: NonNullable<ReturnType<typeof parseWorkoutPlan>['plan']> } | undefined;
+  let splitPlanLoading: string | undefined;
+  let navigationVersion = 0;
+  let midnightTimer: number | undefined;
+  let restTick: number | undefined;
+  const restTimer = el('span', { class: 'rest-timer secondary', role: 'timer', 'aria-live': 'off', hidden: '' });
   root.classList.add('rep-journal-modern');
   const state: JournalState = {
-    journal: null, date: null, selected: null, sessionMode: 'automatic', screen: 'log', review: null, saving: false,
-    calendarMonth: new Date(), calendarDay: null,
+    journal: null, date: null, screen: 'log', review: null, saving: false,
+    calendarMonth: new Date(),
   };
   const journalData = () => required(state.journal);
   const drawStrengthChart = adapter.drawStrengthChart?.bind(adapter);
+  const drawWeeklyVolumeChart = adapter.drawWeeklyVolumeChart?.bind(adapter);
+  const weeklyVolumeMetrics = new Map<string, WeeklyVolumeMetric>();
+  const selectedVolumeWeeks = new Map<string, string>();
   const progress: Picker & { report: ProgressReport | null; exerciseId: string | null; workout: Workout | null; error: string } =
     { report: null, exerciseId: null, workout: null, search: '', tags: new Set(), error: '' };
   const exportScreen = createExportScreen({
@@ -166,7 +192,8 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
   const fullDate = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' });
   const shortDate = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
   const monthTitle = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' });
-  const setTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+  let days = new WorkoutDays([]);
+  let workoutRevision = 0;
   const asDate = (value: string) => new Date(`${value}T00:00:00Z`);
   const normalized = (value: string) => value.trim().replace(/\s+/g, ' ').toLowerCase();
   const tagKey = ({ group, name }: ExerciseTag) => `${group}/${normalized(name)}`;
@@ -268,7 +295,7 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
   }
 
   function activePlans(day = workoutDate()) {
-    return planUses.active(day, journalData().datedPlans);
+    return planUses?.active(day, journalData().datedPlans) ?? [];
   }
 
   function refreshPlansForDate(date: string) {
@@ -277,17 +304,9 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
     });
   }
 
-  function selectedWorkout() {
-    const sessions = workouts();
-    if (state.sessionMode === 'new') return;
-    const day = workoutDate();
-    if (state.selected) return sessions.find(({ id, date }) => id === state.selected && date === day);
-    if (day === journalData().today) return latestWorkout(sessions, day);
-    return findLast(sessions, ({ date }) => date === day);
-  }
-
   function view(screen: Screen) {
     if (state.screen !== screen) overflow.hidePopover?.();
+    if (state.screen !== screen || screen !== 'plans') navigationVersion++;
     state.screen = screen;
     render();
     void flushVaultNotesRefresh();
@@ -295,58 +314,31 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
 
   function goToday() {
     goDate(journalData().today);
+    if (localDate() !== journalData().today) void reload();
+    void refreshSplits();
   }
 
   function goDate(date: string) {
     const changed = date !== workoutDate();
     state.date = date === journalData().today ? null : date;
-    state.selected = null;
-    state.sessionMode = 'automatic';
     view('log');
     if (changed) refreshPlansForDate(date);
   }
 
-  function goSession(workout?: Workout) {
-    if (workout) {
-      const changed = workout.date !== workoutDate();
-      state.date = workout.date === journalData().today ? null : workout.date;
-      state.selected = workout.id;
-      state.sessionMode = 'manual';
-      view('log');
-      if (changed) refreshPlansForDate(workout.date);
-    } else goToday();
-  }
-
-  function selectSavedWorkout(workout: Workout) {
-    const changed = workout.date !== workoutDate();
-    if (workout.date !== journalData().today || state.sessionMode === 'manual') {
-      state.date = workout.date === journalData().today ? null : workout.date;
-      state.sessionMode = 'manual';
-    } else {
-      state.sessionMode = 'automatic';
-      // Another host may have removed the session our cached journal considered latest.
-      if (latestWorkout(workouts(), workout.date, workout.id)?.id !== workout.id) vaultNotesRefreshPending = true;
-    }
-    state.selected = workout.id;
-    return changed;
-  }
-
-  function showSavedWorkout(workout: Workout) {
-    const changed = selectSavedWorkout(workout);
-    view('log');
-    if (changed) refreshPlansForDate(workout.date);
-  }
-
   function disposeScreen() {
+    hostWindow.clearTimeout(restTick);
     disposeExportScreen?.();
     disposeExportScreen = undefined;
     disposeEntryNotes?.();
     disposeEntryNotes = undefined;
     disposeStrengthChart?.();
     disposeStrengthChart = undefined;
+    disposeWeeklyVolumeChart?.();
+    disposeWeeklyVolumeChart = undefined;
     disposePlanView?.();
     disposePlanView = undefined;
     updateExerciseList = undefined;
+    updateEntryAfterLoad = undefined;
     updateCalendarWorkouts = undefined;
   }
 
@@ -357,7 +349,7 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
     app.setAttribute('aria-busy', 'false');
     if (!state.journal) return;
 
-    navigation.hidden = false;
+    navigation.hidden = loadingHistory;
     const currentMenuItem = menuItems.find(({ screens }) => screens.includes(state.screen));
     const currentControls: Array<[HTMLButtonElement, boolean]> = [
       [home, state.screen === 'log' && !state.date],
@@ -387,11 +379,53 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
         const { trend, unit } = progress.report;
         disposeStrengthChart = mountStrengthChart(chart, trend, unit, journalData().today, drawStrengthChart, createElement, progress.workout?.id);
       }
+      const weeklyChart = page.querySelector<HTMLElement>('.weekly-volume-chart');
+      if (weeklyChart && drawWeeklyVolumeChart && progress.report?.selected) {
+        const { weeklyVolume, unit, selected } = progress.report;
+        disposeWeeklyVolumeChart = mountWeeklyVolumeChart(weeklyChart, weeklyVolume, unit, drawWeeklyVolumeChart, createElement,
+          weeklyVolumeMetrics.get(selected.id), (metric) => { weeklyVolumeMetrics.set(selected.id, metric); },
+          selectedVolumeWeeks.get(selected.id), (date) => { selectedVolumeWeeks.set(selected.id, date); });
+      }
     }
     if (state.screen === 'export') {
       const back = button('Back to workout', () => view('log'), { className: 'text-button' });
       disposeExportScreen = exportScreen.mount(app, journalData().today, back);
     }
+    refreshRestTimer();
+  }
+
+  function refreshRestTimer() {
+    hostWindow.clearTimeout(restTick);
+    restTimer.hidden = true;
+    if (!mounted || document.hidden || !state.journal || !journalData().restTimerEnabled || !app.contains(restTimer)) return;
+    const today = journalData().today;
+    if (today !== localDate() || (state.screen === 'entry' ? state.entry?.date : workoutDate()) !== today) return;
+    let latest = -Infinity;
+    for (const workout of days.on(today)) {
+      for (const set of workout.sets) {
+        if (set.loggedAt) latest = Math.max(latest, Date.parse(set.loggedAt));
+      }
+    }
+    if (!Number.isFinite(latest)) return;
+    restTimer.hidden = false;
+    function tick() {
+      const now = new Date();
+      if (localDate(now) !== today) {
+        restTimer.hidden = true;
+        return;
+      }
+      const elapsed = Math.max(0, now.getTime() - latest);
+      const seconds = Math.floor(elapsed / 1000);
+      restTimer.textContent = `Last set logged ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} ago`;
+      restTick = hostWindow.setTimeout(tick, 1000 - elapsed % 1000);
+    }
+    tick();
+  }
+
+  function setRestTimerEnabled(enabled: boolean) {
+    if (!state.journal) return;
+    state.journal.restTimerEnabled = enabled;
+    refreshRestTimer();
   }
 
   function renderSettings() {
@@ -413,55 +447,48 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
         select.value = journalData().measurementSystem;
       }).finally(() => { select.disabled = false; });
     });
+    const rest = el('input', { type: 'checkbox', name: 'restTimerEnabled' });
+    rest.checked = journalData().restTimerEnabled;
+    rest.addEventListener('change', () => {
+      if (!adapter.saveRestTimerEnabled) return;
+      const enabled = rest.checked;
+      rest.disabled = true;
+      error.hidden = true;
+      void adapter.saveRestTimerEnabled(enabled).then(() => setRestTimerEnabled(enabled)).catch((reason: unknown) => {
+        rest.checked = journalData().restTimerEnabled;
+        error.textContent = message(reason);
+        error.hidden = false;
+      }).finally(() => { rest.disabled = false; });
+    });
     return el('section', { class: 'page' },
       button('← Workout log', () => view('log'), { className: 'text-button' }),
-      el('h1', {}, 'Settings'), el('div', { class: 'entry-form' }, el('label', {}, 'Measurement system', select), error));
+      el('h1', {}, 'Settings'), el('div', { class: 'entry-form' }, el('label', {}, 'Measurement system', select),
+        adapter.saveRestTimerEnabled ? el('label', { class: 'check-field' }, rest, 'Rest timer') : undefined, error));
   }
 
   function renderLog() {
-    const session = selectedWorkout();
     const { today, issues } = journalData();
     const day = workoutDate();
     const isToday = day === today;
-    const ordered = workouts();
-    const sessions = ordered.filter(({ date }) => date === day);
-    const records = session && personalRecordSetIds[session.id];
-    const later = ordered.findIndex(({ date }) => date > day);
-    const index = session ? ordered.findIndex(({ id }) => id === session.id) : later < 0 ? ordered.length : later;
-    const previous = ordered[index - 1];
-    const next = ordered[index + Number(Boolean(session))];
+    const dayWorkouts = days.on(day);
+    const previous = days.previous(day);
+    const next = days.next(day);
     const header = el('div', { class: 'session-header' },
-      button('←', () => goSession(previous), { className: 'arrow', label: 'Previous workout', disabled: !previous }),
+      button('←', () => { if (previous) goDate(previous); }, { className: 'arrow', label: 'Previous workout day', disabled: !previous }),
       el('div', { class: 'session-title', 'aria-live': 'polite' },
         el('h1', {}, isToday ? 'Today' : shortDate.format(asDate(day))),
-        el('p', { class: 'secondary' }, session && (!isToday || sessions.length > 1)
-          ? sessionLabel(session, sessions.indexOf(session), sessions.length) : fullDate.format(asDate(day)))),
-      button('→', () => goSession(next), { className: 'arrow', label: 'Next workout', disabled: !next && day >= today }));
+        el('p', { class: 'secondary' }, fullDate.format(asDate(day)))),
+      button('→', () => goDate(next ?? today), { className: 'arrow', label: 'Next workout day', disabled: !next && day >= today }));
     const panel = el('section', { class: 'log-screen' }, header);
     const actions = el('div', { class: 'log-actions' });
-    if (sessions.length) {
-      const select = el('select', { 'aria-label': isToday ? "Today's session" : 'Workout session' });
-      if (isToday) select.append(el('option', { value: 'auto' }, 'Automatic'));
-      for (const [index, workout] of sessions.entries()) {
-        select.append(el('option', { value: workout.id }, sessionLabel(workout, index, sessions.length)));
-      }
-      select.append(el('option', { value: '' }, 'New workout'));
-      const currentValue = isToday && state.sessionMode === 'automatic' ? 'auto' : session?.id ?? '';
-      select.value = currentValue;
-      select.addEventListener('change', () => {
-        if (state.saving) {
-          select.value = currentValue;
-          return;
-        }
-        state.selected = select.value && select.value !== 'auto' ? select.value : null;
-        state.sessionMode = select.value === 'auto' ? 'automatic' : select.value ? 'manual' : 'new';
-        render();
-      });
-      actions.append(select);
-    }
-    actions.append(button('+ Log set', () => openEntry(), { className: 'primary', disabled: Boolean(issues.length) }));
-    actions.append(button('Follow a plan', openPlans));
+    if (isToday) actions.append(restTimer);
+    actions.append(button('+ Log set', () => openEntry(), { className: 'primary' }));
+    if (!loadingHistory) actions.append(button('Follow a plan', openPlans));
     panel.append(actions);
+    if (isToday && !loadingHistory) {
+      const card = splitCard();
+      if (card) panel.append(card);
+    }
     const plans = activePlans(day);
     if (plans.length > 1) panel.append(el('div', { class: 'plan-banners' }, ...plans.map(renderBanner)));
     if (issues.length) {
@@ -471,42 +498,50 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
     }
 
     const exercises = new Map(journalData().exercises.map((exercise) => [exercise.id, exercise]));
-    const grouped = new Map<string, WorkoutSet[]>();
-    for (const set of session?.sets ?? []) {
-      const sets = grouped.get(set.exerciseId) ?? [];
-      sets.push(set);
-      grouped.set(set.exerciseId, sets);
+    const grouped = new Map<string, DaySet[]>();
+    for (const row of setsOnDay(dayWorkouts)) {
+      const group = grouped.get(row.set.exerciseId);
+      if (group) group.push(row);
+      else grouped.set(row.set.exerciseId, [row]);
     }
     const log = el('div', { class: 'log-groups', 'aria-live': 'polite' });
-    if (!grouped.size) log.append(el('p', { class: 'empty' }, 'No sets logged for this session.'));
+    if (!grouped.size) log.append(el('p', { class: 'empty' }, 'No sets logged for this day.'));
     for (const [id, sets] of grouped) {
       const exercise = exercises.get(id);
-      const name = exercise?.name ?? sets[0].exerciseName;
+      const name = exercise?.name ?? sets[0].set.exerciseName;
       const progressLabel = `View progress for ${name}`;
       const logLabel = `Log another set for ${name}`;
-      const logUnavailable = !exercise ? 'The exercise note is missing.' : exercise.archived ? 'The exercise is archived.'
-        : issues.length ? 'Resolve vault issues before logging a set.' : undefined;
+      const logUnavailable = !exercise ? 'The exercise note is missing.' : exercise.archived ? 'The exercise is archived.' : undefined;
       const controls = el('div', { class: 'exercise-card-actions' },
-        button(lucideIcon(document, 'chart-line'), () => openProgress(id, session), {
+        loadingHistory ? undefined : button(lucideIcon(document, 'chart-line'), () => openProgress(id, sets[sets.length - 1].workout), {
           className: 'exercise-card-action', label: progressLabel, title: progressLabel,
         }),
         button(lucideIcon(document, 'plus'), () => openEntry(id), {
           className: 'exercise-card-action', label: logLabel, title: logUnavailable ?? logLabel, disabled: Boolean(logUnavailable),
         }));
-      const rows = sets.map((set, index) => el('li', { class: 'set-row' },
+      const rows = sets.map(({ workout, set }, index) => el('li', { class: 'set-row' },
         el('span', { class: 'set-measurements' }, ...setValues(set, exercise).map((value) => el('span', {}, value)),
-          records?.includes(set.id) ? recordBadge(set.reps) : undefined),
-        button('Edit set', () => {
-          if (!session) return;
-          state.setEditor = { session, set, name, setNumber: index + 1,
-            sessionName: sessionLabel(session, sessions.indexOf(session), sessions.length) };
+          personalRecordSetIds[workout.id]?.includes(set.id) ? recordBadge(set.reps) : undefined),
+        loadingHistory ? undefined : button('Edit set', () => {
+          state.setEditor = { session: workout, set, name, setNumber: index + 1 };
           view('edit-set');
         }, { className: 'text-button', label: `Edit set ${index + 1} for ${name}` })));
       log.append(el('section', { class: 'exercise-card' },
         el('header', { class: 'exercise-card-header' }, el('h2', {}, name), controls), el('ol', {}, ...rows)));
     }
     panel.append(log);
-    panel.append(renderWorkoutNotes(session, day));
+    if (historyError) panel.append(el('p', { role: 'alert', class: 'warning' }, historyError),
+      button('Retry loading history', () => reload(true)));
+    else if (loadingHistory) panel.append(el('p', { role: 'status', class: 'secondary' }, 'Loading workout history…'));
+    else {
+      const withNotes = dayWorkouts.filter((workout) => workout.notes || noteDrafts.get(day, workout.id));
+      if (withNotes.length) {
+        withNotes.forEach((workout, index) => panel.append(renderWorkoutNotes(workout, day,
+          withNotes.length > 1 ? `Workout note ${index + 1}` : 'Workout notes')));
+      }
+      if (noteDrafts.get(day, null)) panel.append(renderWorkoutNotes(undefined, day, 'Unsaved workout note'));
+      else if (!withNotes.length) panel.append(renderWorkoutNotes(dayWorkouts[0], day));
+    }
     if (plans.length === 1) panel.append(renderBanner(plans[0]));
     return panel;
   }
@@ -544,11 +579,11 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
   }
 
   function recordWorkout({ path, workout, personalRecordSetIds: records }: WorkoutSaveResult) {
-    const list = journalData().workouts.filter((item) => item.workout.id !== workout.id);
-    list.push({ path, workout });
-    list.sort((a, b) => compareWorkouts(a.workout, b.workout));
-    journalData().workouts = list;
+    days.update({ path, workout });
+    journalData().workouts = days.files;
+    workoutRevision++;
     personalRecordSetIds = records ?? exactRepRecordIds(workouts());
+    refreshRestTimer();
   }
 
   async function saveChange<T>(
@@ -568,7 +603,7 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
       const result = await apply();
       if (mounted) {
         // An older background read must not replace this committed edit.
-        refreshVersion++;
+        if (!loadingHistory) refreshVersion++;
         saved(result);
         committed = true;
       }
@@ -588,20 +623,21 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
     }
   }
 
-  function renderWorkoutNotes(session: Workout | undefined, date: string) {
+  function renderWorkoutNotes(session: Workout | undefined, date: string, label = 'Workout notes') {
     const workoutId = session?.id ?? null;
     const draft = noteDrafts.get(date, workoutId);
     const original = draft?.original ?? session?.notes ?? '';
     const originalValue = original.replace(/\r\n?/g, '\n');
     const field = el('textarea', { name: 'notes', rows: 3 });
     field.value = draft?.value ?? original;
-    const details = el('details', { class: 'session-notes', open: session?.notes || draft ? '' : undefined }, el('summary', {}, 'Workout notes'));
+    const details = el('details', { class: 'session-notes', open: session?.notes || draft ? '' : undefined }, el('summary', {}, label));
     const submit = el('button', { type: 'submit', class: 'primary' }, 'Save notes');
     const error = el('p', { role: 'alert', class: 'warning', hidden: '' });
     const restore = button('Use saved notes', () => {
+      const index = [...app.querySelectorAll('details.session-notes')].indexOf(details);
       noteDrafts.clear(date, workoutId);
       render();
-      app.querySelector<HTMLTextAreaElement>('.session-notes textarea')?.focus();
+      app.querySelectorAll<HTMLTextAreaElement>('.session-notes textarea')[index]?.focus();
     });
     restore.hidden = !draft || original === (session?.notes ?? '');
     const form = el('form', { class: 'entry-form' }, el('label', {}, 'Notes', field), error, el('div', { class: 'plan-controls' }, submit, restore));
@@ -628,7 +664,7 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
       void saveChange(submit, error, () => adapter.editWorkout(input), (saved) => {
         noteDrafts.clear(date, workoutId);
         recordWorkout(saved);
-        showSavedWorkout(saved.workout);
+        goDate(saved.workout.date);
       });
     });
     details.append(form);
@@ -698,7 +734,7 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
   }
 
   function renderSetEditor() {
-    const { session, set, name, setNumber, sessionName } = required(state.setEditor);
+    const { session, set, name, setNumber } = required(state.setEditor);
     const weight = set.load?.mode && set.load.mode !== 'bodyweight' ? set.load : undefined;
     const exercise = journalData().exercises.find(({ id }) => id === set.exerciseId);
     const values = { weight: weight?.value, reps: set.reps, time: set.durationSeconds, distance: set.distance?.value,
@@ -735,7 +771,7 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
     function submitChange(control: HTMLButtonElement, change: ExistingWorkoutChange) {
       return saveChange(control, error, () => adapter.editWorkout({ date: session.date, workoutId: session.id, change }), (saved) => {
         recordWorkout(saved);
-        showSavedWorkout(saved.workout);
+        goDate(saved.workout.date);
       });
     }
     return el('section', { class: 'page' }, button('← Workout log', () => view('log'), { className: 'text-button' }),
@@ -743,11 +779,12 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
       el('div', {},
         el('p', {}, `${name} · Set ${setNumber}`),
         el('p', { class: 'secondary' },
-          el('time', { datetime: session.date }, session.date), ` · ${sessionName}`)),
+          el('time', { datetime: session.date }, session.date))),
       form);
   }
 
   function recordExercise(exercise: ExerciseNote) {
+    if (loadingHistory) exercisesSavedDuringLoad.set(exercise.id, exercise);
     journalData().exercises = [...journalData().exercises.filter(({ id }) => id !== exercise.id), exercise]
       .sort((a, b) => a.name.localeCompare(b.name));
     const names = [exercise.name, ...exercise.aliases].map(normalized);
@@ -916,11 +953,17 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
         page.append(el('section', { class: 'strength-chart', 'aria-label': 'Estimated 1RM chart' },
           el('h3', {}, 'Estimated 1RM')));
       }
+      if (progress.report.weeklyVolume.length && drawWeeklyVolumeChart) {
+        page.append(el('section', { class: 'weekly-volume-chart', 'aria-label': 'Weekly volume' },
+          el('h3', {}, 'Weekly volume'),
+          el('p', { class: 'secondary' }, 'Up to 12 weeks through the latest logged set.')));
+      }
       const history = el('section', { class: 'progress-history', 'aria-label': 'Exercise history' }, el('h3', {}, 'Exercise history'));
       if (!sessions.length) history.append(el('p', { class: 'empty' }, 'No sets recorded for this exercise.'));
       const expandedId = sessions.find(({ id }) => id === workout?.id)?.id ?? sessions[0]?.id;
-      for (const { id, date, number, sets, estimatedMax, personalRecordReps } of sessions) {
-        const estimate = estimatedMax === undefined ? undefined : el('span', { class: 'secondary' }, `Estimated 1RM · ${estimatedMax.toFixed(1)} ${unit}`);
+      for (const { id, date, number, sets, estimatedMax, recordedSingle, personalRecordReps } of sessions) {
+        const strengthLabel = recordedSingle ? 'Lifted' : 'Estimated 1RM';
+        const estimate = estimatedMax === undefined ? undefined : el('span', { class: 'secondary' }, `${strengthLabel} · ${estimatedMax.toFixed(1)} ${unit}`);
         const dateLabel = el('time', { datetime: date }, date);
         const count = `${sets.length} ${sets.length === 1 ? 'set' : 'sets'}`;
         const summary = el('summary', {}, dateLabel, number ? ` · Session ${number}` : '', ` · ${count}`, estimate);
@@ -1010,16 +1053,6 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
     return el('div', { class: 'page' }, search, tags.length ? filters : undefined, results, list);
   }
 
-  function sessionLabel(workout: Workout, index: number, count: number) {
-    const label = `Session ${index + 1}`;
-    const first = workout.sets[0]?.loggedAt;
-    const last = workout.sets.at(-1)?.loggedAt;
-    if (count < 2 || !first || !last) return label;
-    const start = setTime.format(new Date(first));
-    const end = setTime.format(new Date(last));
-    return `${start === end ? start : start + '–' + end} · ${label}`;
-  }
-
   function renderBanner(use: PlanUse) {
     const title = use.plan.title ?? use.title;
     const entry = plannedExercise(use);
@@ -1029,7 +1062,7 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
         el('p', { class: 'secondary', 'aria-live': 'polite' }, entry ? `Up next · ${entry.name}` : `Active section · ${current.name}`),
         button('View plan', () => showActivePlan(use), { className: 'text-button' })),
       entry ? button('Start', () => openPlannedEntry(use), {
-        className: 'primary', label: `Start ${entry.name}`, disabled: Boolean(journalData().issues.length),
+        className: 'primary', label: `Start ${entry.name}`,
       }) : button('Done', () => finishPlanSection(use), {
         className: 'plan-done', label: `Done with ${current.name}`,
       }));
@@ -1038,22 +1071,12 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
   function openCalendar() {
     const day = workoutDate();
     state.calendarMonth = asDate(day.slice(0, 7) + '-01');
-    state.calendarDay = null;
     view('calendar');
   }
 
   function moveMonth(delta: number) {
     state.calendarMonth.setUTCMonth(state.calendarMonth.getUTCMonth() + delta);
-    state.calendarDay = null;
     render();
-  }
-
-  function openCalendarDay(day: string, sessions: Workout[]) {
-    if (sessions.length > 1) {
-      state.calendarDay = day;
-      render();
-      app.querySelector<HTMLButtonElement>('.calendar-sessions button')?.focus();
-    } else goDate(day);
   }
 
   function calendarWorkouts() {
@@ -1061,41 +1084,27 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
     const month = date.toISOString().slice(0, 7);
     const endOfMonth = new Date(date);
     endOfMonth.setUTCMonth(date.getUTCMonth() + 1, 0);
-    const days = endOfMonth.getUTCDate();
-    const selectedDate = state.calendarDay ?? workoutDate();
-    const sessions = new Map<string, Workout[]>();
-    for (const { workout } of journalData().workouts) {
-      const day = sessions.get(workout.date);
-      if (day) day.push(workout);
-      else sessions.set(workout.date, [workout]);
-    }
+    const daysInMonth = endOfMonth.getUTCDate();
+    const selectedDate = workoutDate();
     const grid = el('div', { class: 'calendar-grid', 'aria-label': 'Workout dates' },
       ...['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day) => el('span', { class: 'weekday' }, day)));
     for (let pad = 0; pad < date.getUTCDay(); pad++) grid.append(el('span', { 'aria-hidden': 'true' }));
-    for (let number = 1; number <= days; number++) {
+    for (let number = 1; number <= daysInMonth; number++) {
       const day = `${month}-${String(number).padStart(2, '0')}`;
-      const entries = sessions.get(day) ?? [];
-      const label = `${fullDate.format(asDate(day))}, ${entries.length} ${entries.length === 1 ? 'workout' : 'workouts'}`;
-      const control = button(String(number), () => openCalendarDay(day, entries), { className: 'calendar-day', label });
+      const entries = days.on(day);
+      const count = entries.reduce((total, workout) => total + workout.sets.length, 0);
+      const label = `${fullDate.format(asDate(day))}, ${count} ${count === 1 ? 'set' : 'sets'}`;
+      const control = button(String(number), () => goDate(day), { className: 'calendar-day', label });
       if (day === journalData().today) control.setAttribute('aria-current', 'date');
       control.setAttribute('aria-pressed', String(day === selectedDate));
       if (entries.length) {
         control.setAttribute('data-has-workout', '');
-        const markers = el('span', { class: 'markers', 'aria-hidden': 'true' });
-        for (let index = 0; index < Math.min(entries.length, 3); index++) markers.append(el('i'));
+        const markers = el('span', { class: 'markers', 'aria-hidden': 'true' }, el('i'));
         control.append(markers);
       }
       grid.append(control);
     }
-    const choices = state.calendarDay ? el('section', { class: 'calendar-sessions', 'aria-live': 'polite' },
-      el('h2', {}, shortDate.format(asDate(state.calendarDay))),
-      ...(sessions.get(state.calendarDay) ?? []).map((session, index, daySessions) => {
-        const label = sessionLabel(session, index, daySessions.length);
-        const count = `${session.sets.length} ${session.sets.length === 1 ? 'set' : 'sets'}`;
-        const names = [...new Set(session.sets.map(({ exerciseName }) => exerciseName))];
-        return button([label, count, ...names].join(' · '), () => goSession(session));
-      })) : undefined;
-    return [grid, el('p', { class: 'legend secondary' }, el('span', { class: 'markers', 'aria-hidden': 'true' }, el('i')), 'Workout logged'), ...(choices ? [choices] : [])];
+    return [grid, el('p', { class: 'legend secondary' }, el('span', { class: 'markers', 'aria-hidden': 'true' }, el('i')), 'Workout logged')];
   }
 
   function renderCalendar() {
@@ -1105,7 +1114,7 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
     updateCalendarWorkouts = () => workoutList.replaceChildren(...calendarWorkouts());
     const picker = el('input', { type: 'date', min: '0001-01-01', max: '9999-12-31', required: '' });
     const day = workoutDate();
-    picker.value = state.calendarDay ?? (day.startsWith(month + '-') ? day : month + '-01');
+    picker.value = day.startsWith(month + '-') ? day : month + '-01';
     const jump = el('form', { class: 'calendar-date-picker' }, el('label', {}, 'Workout date', picker),
       el('button', { type: 'submit' }, 'Go to date'));
     jump.addEventListener('submit', (event) => {
@@ -1126,6 +1135,7 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
     state.plans = undefined;
     state.planError = '';
     view('plans');
+    void refreshSplits();
     let plans: PlanNote[] | undefined;
     let problem = '';
     try { plans = await adapter.listPlans(); }
@@ -1148,10 +1158,176 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
       list.append(pick);
     }
     const active = activePlans();
+    const controls = { el, button };
+    const splitControls = splitDraft
+      ? renderSplitBuilder(controls, splitDraft, files, splitBusy, splitError, () => { splitDraft = undefined; splitError = ''; render(); }, createSplit, render)
+      : renderSplitMenu(controls, splits, splitBusy, splitError, () => {
+        splitDraft = { title: '', items: [], planPath: '' };
+        splitError = '';
+        render();
+        app.querySelector<HTMLInputElement>('form input')?.focus();
+      }, activateSplit, resetSplit);
     return el('section', { class: 'page' }, button('← Workout log', () => view('log'), { className: 'text-button' }),
       el('h1', {}, 'Workout plans'), el('p', { class: 'secondary' }, fullDate.format(asDate(workoutDate()))),
       ...active.map((use) => button(active.length === 1 ? 'View active plan' : `View ${use.plan.title ?? use.title}`,
-        () => showActivePlan(use), { className: 'primary' })), list);
+        () => showActivePlan(use), { className: 'primary' })), splitControls, list);
+  }
+
+  function activeSplitUse(): PlanUse | undefined {
+    const current = currentSplit(splits, localDate());
+    if (current?.kind !== 'plan' || !current.attempt || splitPlan?.attempt !== current.attempt.id || splitPlan.path !== current.plan.path) return;
+    return planUses?.split({ ...current.plan, date: current.attempt.started, plan: splitPlan.plan }, current.attempt.id);
+  }
+
+  function renderCurrentSplit() {
+    if (!state.journal || preserveForm()) return;
+    if (state.screen === 'log' || (state.screen === 'plans' && !splitDraft) || (state.screen === 'plan' && state.review?.splitAttempt)) render();
+  }
+
+  async function readSplitWorkout(file: PlanNote) {
+    const result = await adapter.readPlan(file.path);
+    if (!result.plan) throw new Error(result.issues?.map(({ line, message }) => `Line ${line}. ${message}`).join(' ') || 'The workout plan is unavailable.');
+    return result.plan;
+  }
+
+  async function refreshSplitWorkout() {
+    const current = currentSplit(splits, localDate());
+    if (current?.kind !== 'plan' || !current.attempt || splitPlan?.attempt === current.attempt.id || splitPlanLoading === current.attempt.id) return;
+    const id = current.attempt.id;
+    splitPlanLoading = id;
+    try {
+      const plan = await readSplitWorkout(current.plan);
+      const latest = currentSplit(splits, localDate());
+      if (!mounted || latest?.kind !== 'plan' || latest.attempt?.id !== id) return;
+      splitPlan = { attempt: id, path: current.plan.path, plan };
+    } catch (error) {
+      const latest = currentSplit(splits, localDate());
+      if (mounted && latest?.kind === 'plan' && latest.attempt?.id === id) splitError = message(error);
+    } finally {
+      if (splitPlanLoading === id) splitPlanLoading = undefined;
+      if (mounted) renderCurrentSplit();
+    }
+  }
+
+  async function refreshSplits() {
+    if (!mounted || splitBusy) return;
+    const version = ++splitReadVersion;
+    let snapshot: SplitSnapshot;
+    try {
+      snapshot = await adapter.loadSplits();
+    } catch (error) {
+      snapshot = { ...splits, issue: message(error) };
+    }
+    if (!mounted || version !== splitReadVersion || splitBusy) return;
+    const changed = JSON.stringify(splits) !== JSON.stringify(snapshot);
+    if (changed) {
+      splits = snapshot;
+      renderCurrentSplit();
+    }
+    await refreshSplitWorkout();
+  }
+
+  async function applySplit(
+    save: () => Promise<SplitSnapshot>,
+    after: (sameScreen: boolean) => void = () => undefined,
+  ) {
+    if (splitBusy) return;
+    const navigation = navigationVersion;
+    const draft = splitDraft;
+    const sameScreen = () => navigationVersion === navigation && splitDraft === draft;
+    splitBusy = true;
+    splitError = '';
+    splitReadVersion++;
+    // Keep the document's focused form and unsaved fields in place while a split write is pending.
+    try {
+      const updated = await save();
+      if (!mounted) return;
+      splits = updated;
+      splitError = updated.issue ?? '';
+      after(sameScreen());
+    } catch (error) {
+      if (!mounted) return;
+      if (sameScreen()) splitError = message(error);
+    } finally {
+      splitBusy = false;
+      if (mounted) {
+        if (sameScreen() && state.screen === 'plans' && splitDraft) render();
+        else renderCurrentSplit();
+        void refreshSplits();
+      }
+    }
+  }
+
+  function createSplit() {
+    if (!splitDraft) return Promise.resolve();
+    const draft = splitDraft;
+    const input: SplitDraft = { title: draft.title, items: draft.items.map((item) => ({ ...item })) };
+    return applySplit(() => adapter.createSplit(input), (sameScreen) => {
+      if (sameScreen && draft.title === input.title && JSON.stringify(draft.items) === JSON.stringify(input.items)) splitDraft = undefined;
+    });
+  }
+
+  function activateSplit(note: SplitNote) {
+    const expected = splitExpectation(splits, note.path);
+    return applySplit(() => adapter.saveSplit({ ...expected, action: 'activate' }));
+  }
+
+  function resetSplit() {
+    if (!splits.state) return;
+    const expected = splitExpectation(splits, splits.state.path);
+    return applySplit(() => adapter.saveSplit({ ...expected, action: 'reset' }));
+  }
+
+  function startSplitPosition() {
+    const current = currentSplit(splits, localDate());
+    if (current?.kind !== 'plan' || current.attempt || !splits.state) return;
+    const expected = splitExpectation(splits, splits.state.path);
+    return applySplit(async () => {
+      const plan = await readSplitWorkout(current.plan);
+      const updated = await adapter.saveSplit({ ...expected, action: 'start', position: current.position });
+      const attempt = updated.state?.attempt;
+      if (attempt && attempt.path === current.plan.path) splitPlan = { attempt: attempt.id, path: current.plan.path, plan };
+      return updated;
+    }, (sameScreen) => {
+      const use = activeSplitUse();
+      if (sameScreen && !preserveForm() && use) showActivePlan(use);
+    });
+  }
+
+  function skipSplitPosition() {
+    const current = currentSplit(splits, localDate());
+    if ((current?.kind !== 'plan' && current?.kind !== 'rest') || !splits.state) return;
+    const expected = splitExpectation(splits, splits.state.path);
+    const use = activeSplitUse();
+    return applySplit(() => adapter.saveSplit({ ...expected, action: 'skip', position: current.position }), () => {
+      if (use && !splits.state?.attempt) planUses.clearSplit(use);
+    });
+  }
+
+  function endSplitAttempt(use: Pick<PlanUse, 'splitAttempt'>, action: 'stop' | 'finish') {
+    if (!use.splitAttempt || !splits.state) return;
+    const expected = splitExpectation(splits, splits.state.path);
+    const active = activeSplitUse();
+    return applySplit(() => adapter.saveSplit({ ...expected, action, attempt: required(use.splitAttempt) }), (sameScreen) => {
+      if (active && !splits.state?.attempt) planUses.clearSplit(active);
+      if (sameScreen && state.screen === 'plan') view('log');
+    });
+  }
+
+  function splitCard() {
+    const current = currentSplit(splits, localDate());
+    if (!current) return;
+    const use = activeSplitUse();
+    const showPlan = () => {
+      if (use) showActivePlan(use);
+      else void refreshSplitWorkout();
+    };
+    return renderSplitCard({ el, button }, current, splitBusy, splitError, (date) => fullDate.format(asDate(date)), {
+      start: startSplitPosition, skip: skipSplitPosition, view: showPlan,
+      stop: () => { if (current.kind === 'plan') return endSplitAttempt({ splitAttempt: current.attempt?.id }, 'stop'); },
+      exercise: use && plannedExercise(use) ? () => openPlannedEntry(use) : undefined,
+      done: use && !plannedExercise(use) ? () => finishPlanSection(use) : undefined,
+    });
   }
 
   async function openPlan(file: PlanNote, start = false) {
@@ -1168,8 +1344,8 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
     else render();
   }
 
-  function showActivePlan({ path, title, plan }: PlanUse) {
-    state.review = { path, title, result: { plan } };
+  function showActivePlan({ path, title, plan, splitAttempt }: PlanUse) {
+    state.review = { path, title, result: { plan }, splitAttempt };
     view('plan');
   }
 
@@ -1187,6 +1363,7 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
   }
 
   function stopPlan(use: PlanUse) {
+    if (use.splitAttempt) return endSplitAttempt(use, 'stop');
     planUses.stop(use);
     view('log');
   }
@@ -1194,7 +1371,8 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
   function finishPlanSection(use: PlanUse) {
     const next = use.section + 1;
     if (next === use.plan.sections.length) {
-      stopPlan(use);
+      if (use.splitAttempt) return endSplitAttempt(use, 'finish');
+      void stopPlan(use);
       app.querySelector<HTMLButtonElement>('.log-actions .primary')?.focus();
       return;
     }
@@ -1205,21 +1383,22 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
   }
 
   function renderPlan() {
-    const { result, title, path, error } = required(state.review);
-    const active = activePlans().find((use) => use.path === path);
+    const { result, title, path, error, splitAttempt } = required(state.review);
+    const splitUse = splitAttempt ? activeSplitUse() : undefined;
+    const active = splitAttempt ? (splitUse?.splitAttempt === splitAttempt ? splitUse : undefined) : activePlans().find((use) => use.path === path);
+    const ended = splitAttempt && !active;
     const component = mount(PlanView, {
       target: app,
       props: {
-        result: active ? { plan: active.plan } : result,
-        title, sourcePath: path, renderMarkdown: adapter.renderPlanMarkdown, error, active: active ?? null,
+        result: active ? { plan: active.plan } : ended ? undefined : result,
+        title, sourcePath: path, renderMarkdown: adapter.renderPlanMarkdown, error: ended ? 'This training split attempt has ended.' : splitAttempt ? splitError : error, active: active ?? null,
         dateLabel: fullDate.format(asDate(workoutDate())),
-        cannotLog: Boolean(journalData().issues.length),
         onBack: () => { if (!state.saving) view('log'); },
         onStartPlan: () => { if (!state.saving) void openPlan({ path, title }, true); },
-        onStopPlan: () => { if (active && !state.saving) stopPlan(active); },
+        onStopPlan: () => { if (active && !state.saving) void stopPlan(active); },
         onMove: (section, exercise) => { if (active && !state.saving) movePlan(active, section, exercise); },
         onStartExercise: () => { if (active && !state.saving) openPlannedEntry(active); },
-        onDone: () => { if (active && !state.saving) finishPlanSection(active); },
+        onDone: () => { if (active && !state.saving) void finishPlanSection(active); },
       },
     });
     disposePlanView = () => { void unmount(component); };
@@ -1232,9 +1411,8 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
 
   function openEntry(exerciseId?: string, planUse?: PlanUse) {
     const date = workoutDate();
-    const automaticSession = date === journalData().today && state.sessionMode === 'automatic';
-    state.entry = { exerciseId, setId: adapter.makeSetId(), planUse, date, automaticSession,
-      selectedDate: Boolean(state.date), workoutId: selectedWorkout()?.id ?? null, picker: { search: '', tags: new Set() } };
+    state.entry = { exerciseId, setId: makeDaySetId(date), planUse, date, loggedAt: date === localDate() ? new Date().toISOString() : undefined,
+      selectedDate: Boolean(state.date), picker: { search: '', tags: new Set() } };
     view('entry');
     focusEntryField();
   }
@@ -1252,7 +1430,7 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
 
   function selectEntryExercise(exerciseId?: string) {
     const entry = required(state.entry);
-    state.entry = { ...entry, exerciseId, setId: adapter.makeSetId() };
+    state.entry = { ...entry, exerciseId, attempted: false, setId: makeDaySetId(entry.date) };
     view('entry');
     focusEntryField();
   }
@@ -1263,6 +1441,7 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
     const exercise = exercises.find(({ id }) => id === entry.exerciseId);
     const heading = el('h1', {}, exercise?.name ?? 'Log a set');
     const page = el('section', { class: 'page' }, button('← Workout log', () => view('log'), { className: 'text-button' }));
+    if (entry.date === journalData().today) page.append(restTimer);
     const dateLabel = entry.selectedDate ? el('p', { class: 'secondary' }, fullDate.format(asDate(entry.date))) : undefined;
     const form = el('form', { class: 'entry-form' });
     const error = el('p', { role: 'alert', class: 'warning', hidden: '' });
@@ -1275,7 +1454,8 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
       }
       const options: ExerciseChoice[] = [...exercises, ...journalData().starters];
       const suggestions = new Map<string, Suggestion>();
-      const plans = activePlans(entry.date);
+      const split = entry.date === journalData().today ? activeSplitUse() : undefined;
+      const plans = [...(split ? [split] : []), ...activePlans(entry.date)];
       for (const use of plans) {
         const next = plannedExercise(use) ?? use.plan.sections.slice(use.section + 1)
           .find(({ exercises }) => exercises.length)?.exercises[0];
@@ -1307,7 +1487,19 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
         form.querySelector<HTMLButtonElement>('button.plan-option')?.click();
       });
       form.append(error, renderExercisePicker(options, entry.picker, choose, tags,
-        (name) => openExerciseEditor(null, 'entry', name), suggestions));
+        loadingHistory ? undefined : (name) => openExerciseEditor(null, 'entry', name), suggestions));
+      if (loadingHistory) updateEntryAfterLoad = () => {
+        if (state.saving) return;
+        const search = form.querySelector<HTMLInputElement>('input[type="search"]');
+        const focused = search && document.activeElement === search;
+        const selection = [search?.selectionStart, search?.selectionEnd] as const;
+        render();
+        if (focused) {
+          const next = app.querySelector<HTMLInputElement>('input[type="search"]');
+          next?.focus();
+          next?.setSelectionRange(selection[0] ?? null, selection[1] ?? null);
+        }
+      };
       page.append(form);
       return page;
     }
@@ -1316,27 +1508,44 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
     if (adapter.openExerciseNote) actions.append(button('Open exercise note', () => adapter.openExerciseNote?.(exercise), { className: 'text-button' }));
     if (dateLabel) page.append(dateLabel);
     page.append(el('header', { class: 'entry-header' }, heading, actions.childElementCount ? actions : undefined));
-    const past = workouts().filter(({ date }) => date <= entry.date);
-    const target = entry.automaticSession ? automaticWorkout(past, entry.date, new Date(), entry.workoutId)?.id : entry.workoutId;
-    const currentIndex = target ? past.findIndex(({ id }) => id === target) : -1;
-    const earlier = currentIndex < 0 ? past : past.slice(0, currentIndex);
-    const currentSets = past[currentIndex]?.sets.filter(({ exerciseId }) => exerciseId === exercise.id) ?? [];
-    const last = findLast(earlier, ({ sets }) => sets.some(({ exerciseId }) => exerciseId === exercise.id));
-    const latest = currentSets.at(-1) ?? findLast(last?.sets ?? [], ({ exerciseId }) => exerciseId === exercise.id);
+    const currentSets = setsOnDay(days.on(entry.date), exercise.id).map(({ set }) => set);
+    const previous = days.previous(entry.date, exercise.id);
+    const last = previous ? setsOnDay(days.on(previous), exercise.id).map(({ set }) => set) : [];
+    const latest = currentSets.at(-1) ?? last.at(-1);
     const units = entryUnits(journalData().unit, journalData().measurementSystem, exercise);
     const fields = setFields(exercise.measurements, { weight: latest?.load && latest.load.mode !== 'bodyweight' && latest.load.unit === units.weightUnit ? latest.load.value : undefined },
       { ...units, weight: { mode: exercise.loadMode, unit: units.weightUnit } }, true);
     const submit = el('button', { type: 'submit', class: 'primary' }, 'Log set');
+    // After a save the next form is already open. Start its timestamp on the
+    // first measurement interaction, never when the form is auto-focused.
+    const markEntry = () => {
+      if (entry.date === localDate()) entry.loggedAt ??= new Date().toISOString();
+    };
+    fields.addEventListener('pointerdown', markEntry);
+    fields.addEventListener('input', markEntry);
+    fields.addEventListener('click', markEntry);
     const status = el('p', { class: 'secondary', role: 'status', hidden: '' });
     form.append(fields, submit, error, status);
     const instructions = entry.planUse ? entryNotes(entry.planUse) : undefined;
     if (instructions) form.append(instructions);
-    if (currentSets.length) form.append(el('section', { class: 'session-reference plan-section' },
-      el('h2', {}, 'Current session'), renderReferenceSets(currentSets, exercise)));
-    if (last) form.append(renderLastSession(last, exercise, units, form));
+    const references = el('div');
+    function showReferences(current: WorkoutSet[], lastDate: string | undefined, earlier: WorkoutSet[]) {
+      references.replaceChildren();
+      if (current.length) references.append(el('section', { class: 'session-reference plan-section' },
+        el('h2', {}, entry.date === journalData().today ? 'Today’s sets' : 'Sets on this day'), renderReferenceSets(current, exercise!)));
+      if (lastDate && earlier.length) references.append(renderPreviousDay(lastDate, earlier, exercise!, units, form, markEntry));
+    }
+    showReferences(currentSets, previous, last);
+    form.append(references);
+    updateEntryAfterLoad = () => {
+      const lastDate = days.previous(entry.date, exercise.id);
+      showReferences(setsOnDay(days.on(entry.date), exercise.id).map(({ set }) => set), lastDate,
+        lastDate ? setsOnDay(days.on(lastDate), exercise.id).map(({ set }) => set) : []);
+    };
     form.addEventListener('submit', (event) => {
       event.preventDefault();
       if (state.saving) return;
+      markEntry();
       void logSet(entry, units, readSetFields(form, exercise.measurements), submit, error);
     });
     page.append(form);
@@ -1347,8 +1556,7 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
     return el('ol', {}, ...sets.map((set) => el('li', {}, setValues(set, exercise).join(' · '))));
   }
 
-  function renderLastSession(session: Workout, exercise: ExerciseNote, units: Required<MeasurementUnits>, form: HTMLFormElement) {
-    const sets = session.sets.filter(({ exerciseId }) => exerciseId === exercise.id);
+  function renderPreviousDay(date: string, sets: WorkoutSet[], exercise: ExerciseNote, units: Required<MeasurementUnits>, form: HTMLFormElement, markEntry: () => void) {
     const { load, reps, durationSeconds, distance, elevationGain } = required(sets.at(-1));
     const values = {
       weight: load && load.mode !== 'bodyweight'
@@ -1358,10 +1566,11 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
       elevationGain: elevationGain && convertDistance(elevationGain.value, elevationGain.unit, units.elevationUnit),
     };
     const usable = exercise.measurements.filter((measurement) => values[measurement] !== undefined);
-    const last = el('section', { class: 'last-session session-reference plan-section' }, el('h2', {}, 'Last session'),
-      el('time', { class: 'secondary', datetime: session.date }, session.date),
+    const last = el('section', { class: 'last-session session-reference plan-section' }, el('h2', {}, 'Previous workout day'),
+      el('time', { class: 'secondary', datetime: date }, date),
       renderReferenceSets(sets, exercise));
     if (usable.length) last.append(button('Use last set', () => {
+      markEntry();
       for (const measurement of usable) inputFor(form, measurement).value = String(values[measurement]);
       inputFor(form, usable[0]).focus();
     }));
@@ -1369,21 +1578,33 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
   }
 
   function logSet(entry: Entry, units: Required<MeasurementUnits>, values: SetInputs, submit: HTMLButtonElement, error: HTMLElement) {
-    const { date, workoutId, selectedDate, automaticSession, exerciseId, setId, planUse } = entry;
+    const { date, selectedDate, exerciseId, setId, planUse } = entry;
     if (!exerciseId) return;
-    const associateNotes = !selectedWorkout();
-    return saveChange(submit, error, () => adapter.saveSet({ date, selectedDate, workoutId, automaticSession, exerciseId, setId, values, units }, units.weightUnit), (saved) => {
-      recordWorkout(saved);
+    const associateNotes = !days.on(date).length;
+    const firstAttempt = !entry.attempted;
+    entry.attempted = true;
+    return saveChange(submit, error, () => adapter.saveSet({ date, selectedDate, workoutId: null, dayLog: true, exerciseId, setId, loggedAt: entry.loggedAt, values, units }, units.weightUnit, firstAttempt), (saved) => {
+      recordWorkout(saved.checkedRecords ? { ...saved, personalRecordSetIds } : saved);
       if (associateNotes) noteDrafts.associate(date, saved.workout.id);
       const savedSet = saved.workout.sets.find(({ id }) => id === setId);
-      if (planUse && savedSet) planUses.log(planUse, savedSet);
+      if (planUse && savedSet && (!planUse.splitAttempt || planUse.splitAttempt === activeSplitUse()?.splitAttempt)) planUses.log(planUse, savedSet);
       if (saved.personalRecord && savedSet) celebrateRecord(savedSet);
+      if (saved.checkedRecords) {
+        const current = workoutRevision;
+        void saved.checkedRecords.then((records) => {
+          if (!mounted || workoutRevision !== current) return;
+          personalRecordSetIds = records;
+          if (savedSet && records[saved.workout.id]?.includes(setId)) celebrateRecord(savedSet);
+          if (state.screen === 'log' && !preserveForm()) render();
+        }).catch(() => undefined); // The automatic export reports any unreadable records.
+      }
       if (state.screen !== 'entry' || state.entry !== entry || !submit.isConnected) return;
-      selectSavedWorkout(saved.workout);
-      const nextPlanUse = planUse && activePlans(date).find(({ path }) => path === planUse.path);
+      const splitUse = planUse?.splitAttempt ? activeSplitUse() : undefined;
+      const nextPlanUse = planUse?.splitAttempt
+        ? (splitUse?.splitAttempt === planUse.splitAttempt ? splitUse : undefined)
+        : planUse && activePlans(date).find(({ path }) => path === planUse.path);
       state.entry = {
-        ...entry, workoutId: saved.workout.id, setId: adapter.makeSetId(),
-        automaticSession: date === journalData().today && state.sessionMode === 'automatic',
+        ...entry, attempted: false, setId: makeDaySetId(date), loggedAt: undefined,
         planUse: nextPlanUse, exerciseId: (nextPlanUse && plannedExercise(nextPlanUse)?.exerciseId) ?? exerciseId,
       };
       render();
@@ -1399,11 +1620,11 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
   }
 
   const editing = () => ['entry', 'edit-set', 'edit-exercise'].includes(state.screen);
-  const preserveForm = () => state.saving || editing() || state.screen === 'export' ||
+  const preserveForm = () => state.saving || editing() || state.screen === 'export' || (state.screen === 'plans' && Boolean(splitDraft)) ||
     Boolean(app.querySelector('.session-notes form:focus-within'));
 
   async function flushVaultNotesRefresh(): Promise<void> {
-    if (!mounted || !vaultNotesRefreshPending || vaultNotesRefreshRunning || preserveForm()) return;
+    if (!mounted || loadingHistory || !vaultNotesRefreshPending || vaultNotesRefreshRunning || preserveForm()) return;
     vaultNotesRefreshPending = false;
     vaultNotesRefreshRunning = true;
     try {
@@ -1414,17 +1635,28 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
     }
   }
 
-  async function reload(force = false, background = false) {
-    if (!mounted || state.saving || (!force && editing())) return;
+  async function reload(force = false, background = false, refreshCsv = false) {
+    if (!mounted || (loadingHistory && !historyError) || state.saving || (!force && editing())) return;
     const version = ++refreshVersion;
+    let openedWorkouts = loadingHistory ? state.journal?.workouts : undefined;
+    historyError = undefined;
     try {
-      const journal = await adapter.loadJournal();
+      const preview = state.journal ? undefined : (today: JournalData) => {
+        if (!mounted || state.journal || version !== refreshVersion) return;
+        loadingHistory = true;
+        openedWorkouts = today.workouts;
+        state.journal = { ...today };
+        days = new WorkoutDays(today.workouts);
+        render();
+        markInteractive();
+      };
+      const journal = await adapter.loadJournal(refreshCsv, preview);
       if (!mounted) return;
       if (background && (version !== refreshVersion || preserveForm())) {
         vaultNotesRefreshPending = true;
         return;
       }
-      if (version !== refreshVersion || state.saving || (!force && editing())) return;
+      if (version !== refreshVersion || (!openedWorkouts && (state.saving || (!force && editing())))) return;
       if (!restoredPlanUses) {
         const uses = new PlanUses(() => hostWindow.localStorage, journal.vaultKey);
         restoredPlanUses = uses.restore(journal.today, (path) => adapter.readPlan(path), journal.datedPlans).then(() => uses);
@@ -1440,30 +1672,41 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
         vaultNotesRefreshPending = true;
         return;
       }
-      if (version !== refreshVersion || state.saving || (!force && editing())) return;
+      if (version !== refreshVersion || (!openedWorkouts && (state.saving || (!force && editing())))) return;
       const dateChanged = state.journal && journal.today !== journalData().today;
       const previousWorkouts = state.journal?.workouts;
       const calendarChanged = updateCalendarWorkouts && (dateChanged || previousWorkouts?.length !== journal.workouts.length ||
         journal.workouts.some(({ workout }, index) => {
           const old = previousWorkouts[index].workout;
-          return workout.id !== old.id || workout.date !== old.date || workout.sets.length !== old.sets.length ||
-            workout.sets[0]?.loggedAt !== old.sets[0]?.loggedAt || workout.sets.at(-1)?.loggedAt !== old.sets.at(-1)?.loggedAt ||
-            (workout.date === state.calendarDay && workout.sets.some(({ exerciseName }, setIndex) => exerciseName !== old.sets[setIndex].exerciseName));
+          return workout.date !== old.date || workout.sets.length !== old.sets.length;
         }));
-      state.journal = journal;
-      if (state.sessionMode === 'automatic' && !state.date) {
-        state.selected = latestWorkout(workouts(), journal.today, state.selected)?.id ?? null;
-      } else if (state.selected && !journal.workouts.some(({ workout }) => workout.id === state.selected && workout.date === workoutDate())) {
-        state.selected = null;
-        state.sessionMode = 'automatic';
+      if (openedWorkouts && previousWorkouts !== openedWorkouts) {
+        // A save can land on either side of the initial history read. Prefer the
+        // freshly read file if it already includes the local appends and sync edits.
+        const original = new Set(openedWorkouts);
+        const fresh = new Map(journal.workouts.map((file) => [file.path, file]));
+        for (const file of previousWorkouts ?? []) {
+          if (original.has(file)) continue;
+          const loaded = fresh.get(file.path);
+          const ids = new Set(loaded?.workout.sets.map(({ id }) => id));
+          if (!loaded || file.workout.sets.some(({ id }) => !ids.has(id))) fresh.set(file.path, file);
+        }
+        journal.workouts = [...fresh.values()].sort((a, b) => compareWorkouts(a.workout, b.workout));
       }
+      loadingHistory = false;
+      workoutRevision++;
+      state.journal = { ...journal };
+      days = new WorkoutDays(journal.workouts);
+      for (const exercise of exercisesSavedDuringLoad.values()) recordExercise(exercise);
+      exercisesSavedDuringLoad.clear();
       personalRecordSetIds = exactRepRecordIds(workouts());
-      if (dateChanged && !state.date) {
-        state.selected = null;
-        state.sessionMode = 'automatic';
-        if (state.screen === 'entry') state.screen = 'log';
-      }
       if (version === refreshVersion) {
+        if (openedWorkouts && preserveForm()) {
+          navigation.hidden = false;
+          refreshRestTimer();
+          updateEntryAfterLoad?.();
+          return;
+        }
         if (state.screen === 'progress') await openProgress();
         else if (background && updateExerciseList) updateExerciseList();
         else if (background && calendarChanged) updateCalendarWorkouts?.();
@@ -1475,6 +1718,12 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
         return;
       }
       if (!mounted || version !== refreshVersion) return;
+      if (openedWorkouts) {
+        historyError = message(error);
+        restoredPlanUses = undefined;
+        if (!preserveForm()) render();
+        return;
+      }
       if (background && state.screen === 'calendar') return;
       disposeScreen();
       app.setAttribute('aria-busy', 'false');
@@ -1490,21 +1739,84 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
     else if (!preserveForm() && state.screen !== 'settings') render();
   }
 
-  const ready = reload();
-  async function refreshWorkoutFiles(paths: string[]) {
-    await ready;
-    if (!mounted) return;
-    const loaded = new Set(state.journal?.workouts.map(({ path }) => path));
-    if (paths.some((path) => !loaded.has(path))) {
+  const ready = Promise.all([reload(false, false, true), refreshSplits()]).then(() => { markInteractive(); void flushVaultNotesRefresh(); });
+  function refreshSplitDay() {
+    if (state.journal && journalData().today !== localDate()) {
       vaultNotesRefreshPending = true;
-      await flushVaultNotesRefresh();
+      void flushVaultNotesRefresh();
     }
+    void refreshSplits();
+  }
+  function scheduleMidnight() {
+    const now = new Date();
+    const nextDay = new Date(now);
+    nextDay.setHours(24, 0, 0, 25);
+    midnightTimer = hostWindow.setTimeout(() => {
+      refreshSplitDay();
+      scheduleMidnight();
+    }, nextDay.getTime() - now.getTime());
+  }
+  function refreshOnVisibility() {
+    refreshRestTimer();
+    if (!document.hidden) refreshSplitDay();
+  }
+  scheduleMidnight();
+  document.addEventListener('visibilitychange', refreshOnVisibility);
+  hostWindow.addEventListener('focus', refreshSplitDay);
+  const stopWatchingSplits = adapter.watchSplits?.(() => { void refreshSplits(); });
+  let workoutRefresh = Promise.resolve();
+  function refreshWorkoutFiles(paths: string[] | null): Promise<void> {
+    const refresh = workoutRefresh.then(async () => {
+      await ready;
+      if (!mounted || !state.journal) return;
+      if (!paths || !adapter.readWorkoutFiles) {
+        vaultNotesRefreshPending = true;
+        await flushVaultNotesRefresh();
+        return;
+      }
+      let changed: Awaited<ReturnType<NonNullable<JournalAdapter['readWorkoutFiles']>>>;
+      let revision: number;
+      do {
+        revision = workoutRevision;
+        changed = await adapter.readWorkoutFiles(paths);
+      } while (mounted && revision !== workoutRevision);
+      if (!mounted) return;
+      const { files, unreadable } = changed;
+      const skipped = new Set(unreadable);
+      const requested = new Set(paths.filter((path) => !skipped.has(path)));
+      const previous = journalData().workouts;
+      const replaced = previous.filter(({ path }) => requested.has(path));
+      if (replaced.length === files.length && files.every(({ path, workout }) =>
+        replaced.some((file) => file.path === path && JSON.stringify(file.workout) === JSON.stringify(workout)))) return;
+      const merged = [...previous.filter(({ path }) => !requested.has(path)), ...files]
+        .sort((a, b) => compareWorkouts(a.workout, b.workout));
+      if (new Set(merged.map(({ workout }) => workout.id)).size !== merged.length) {
+        vaultNotesRefreshPending = true;
+        await flushVaultNotesRefresh();
+        return;
+      }
+      if (vaultNotesRefreshRunning) vaultNotesRefreshPending = true;
+      refreshVersion++;
+      workoutRevision++;
+      journalData().workouts = merged;
+      days = new WorkoutDays(merged);
+      personalRecordSetIds = exactRepRecordIds(workouts());
+      refreshRestTimer();
+      if (updateEntryAfterLoad && !state.saving) updateEntryAfterLoad();
+      else if (updateCalendarWorkouts) updateCalendarWorkouts();
+      else if (state.screen === 'progress' && !preserveForm()) await openProgress();
+      else if (state.screen === 'log' && !preserveForm()) render();
+    });
+    workoutRefresh = refresh.catch(() => undefined);
+    return refresh;
   }
   const stopWatchingWorkouts = adapter.watchWorkoutFiles?.(refreshWorkoutFiles);
   return {
+    interactive,
+    setRestTimerEnabled,
     ready,
     async showToday() {
-      await ready;
+      await interactive;
       if (!mounted || !state.journal) return;
       if (state.saving && state.screen === 'entry' && app.querySelector('.entry-fields')) showTodayPending = true;
       else goToday();
@@ -1532,6 +1844,10 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
     dispose() {
       mounted = false;
       stopWatchingWorkouts?.();
+      stopWatchingSplits?.();
+      document.removeEventListener('visibilitychange', refreshOnVisibility);
+      hostWindow.removeEventListener('focus', refreshSplitDay);
+      hostWindow.clearTimeout(midnightTimer);
       disposeSyncIndicator?.();
       hostWindow.clearTimeout(toastTimer);
       disposeScreen();

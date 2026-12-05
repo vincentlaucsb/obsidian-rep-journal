@@ -12,13 +12,14 @@ import { parse, stringify } from 'yaml';
 import { readCatalogExercise } from '../src/catalog.ts';
 import { appendExerciseGuides } from '../src/exercise-guides.ts';
 import { automaticCsvFilename, toCsv } from '../src/exports.ts';
-import { exerciseFilename, journalFolder, journalSettingsFile, nextWorkoutSession, normalizeJournalFolder, parseJournalFolder, workoutFilename } from '../src/journal-paths.ts';
+import { datedWorkoutPaths, exerciseFilename, journalFolder, journalSettingsFile, nextWorkoutSession, normalizeJournalFolder, parseJournalFolder, workoutFilename } from '../src/journal-paths.ts';
 import { writeDesktopJournalSettings } from '../src/desktop-journal-settings.ts';
 import {
   compareWorkouts, errorMessage, exerciseFrontmatter, isRecord, parseWorkout, readExercise,
   type Exercise, type ExerciseNote, type LedgerData, type Workout, type WorkoutFile,
 } from '../src/model.ts';
 import { diskFileRevision, unchangedRecords, type RecordRevisions } from '../src/repo/workout-snapshot.ts';
+import type { LedgerRecordCache, ParsedRecords } from '../src/repo/record-cache.ts';
 import { type ImportIssue, type WorkoutImportPlan } from '../src/workout-import.ts';
 
 export interface ImportVault {
@@ -134,7 +135,21 @@ function readNote(text: string): Exercise | null {
   return header ? readCatalogExercise(parse(header[1])) : null;
 }
 
-async function listRecords(root: string, section: string, kind: 'exercises' | 'workouts'): Promise<string[]> {
+function readExerciseNote(path: string, text: string): ExerciseNote | null {
+  const exercise = readNote(text);
+  return exercise ? { ...exercise, path } : null;
+}
+
+export async function readLiveImportExercise(root: string, path: string): Promise<ExerciseNote | null> {
+  try {
+    return readExerciseNote(path, await readFile(await existingVaultFile(root, path), 'utf8'));
+  } catch (error: unknown) {
+    if (!hasErrorCode(error, 'ENOENT')) throw error;
+    return null;
+  }
+}
+
+async function listRecords(root: string, section: string, kind: 'exercises' | 'workouts', date?: string): Promise<string[]> {
   for (const directory of directoryPrefixes(section)) {
     if (!await directoryExists(join(root, directory))) return [];
   }
@@ -147,11 +162,11 @@ async function listRecords(root: string, section: string, kind: 'exercises' | 'w
     const entries = await readdir(join(root, folder), { withFileTypes: true });
     for (const entry of entries) {
       const path = `${folder}/${entry.name}`;
-      if (entry.isDirectory() && (kind === 'exercises' || (folder === section && /^\d{4}$/.test(entry.name)))) pending.push(path);
+      if (entry.isDirectory() && (kind === 'exercises' || (folder === section && (date ? entry.name === date.slice(0, 4) : /^\d{4}$/.test(entry.name))))) pending.push(path);
       else if (entry.isFile() && entry.name.endsWith(extension)) paths.push(path);
     }
   }
-  return paths.sort();
+  return date ? datedWorkoutPaths(date, paths) : paths.sort();
 }
 
 export function listWorkoutFiles(root: string, folder: string): Promise<string[]> {
@@ -232,22 +247,24 @@ export async function lockImportVault(root: string): Promise<
   return { release: () => unlink(path) };
 }
 
-export async function readImportVault(root: string, configuredFolder?: string, revisions?: RecordRevisions): Promise<ImportVault> {
+export async function readImportVault(root: string, configuredFolder?: string, revisions?: RecordRevisions, cache?: LedgerRecordCache, date?: string): Promise<ImportVault> {
   const folder = configuredFolder === undefined ? await readJournalFolder(root) : normalizeJournalFolder(configuredFolder);
   const issues: ImportIssue[] = [];
   const workoutPaths: string[] = [];
   const workoutsFolder = `${folder}/Workouts`;
   try {
-    workoutPaths.push(...await listWorkoutFiles(root, folder));
+    workoutPaths.push(...await (date ? listRecords(root, workoutsFolder, 'workouts', date) : listWorkoutFiles(root, folder)));
   } catch (error: unknown) {
     issues.push({ code: 'VAULT_DIRECTORY_UNREADABLE', path: workoutsFolder, message: errorMessage(error) });
   }
 
+  if (!date) cache?.workouts.retain(workoutPaths);
   const [exercises, workouts] = await Promise.all([
-    readImportExercises(root, folder, issues, revisions),
-    readRecords<WorkoutFile>(workoutPaths, async (path) => ({
-      path, workout: parseWorkout(await readRecordText(root, path, revisions)),
-    }), 'workout', ({ workout }) => workout.id, issues),
+    readImportExercises(root, folder, issues, revisions, cache),
+    readRecords<WorkoutFile>(workoutPaths, async (path) => {
+      const workout = await readRecord(root, path, parseWorkout, revisions, cache?.workouts);
+      return date && workout.date !== date ? null : { path, workout };
+    }, 'workout', ({ workout }) => workout.id, issues),
   ]);
   issues.sort((a, b) => a.path.localeCompare(b.path));
   return {
@@ -261,7 +278,7 @@ export async function readImportVault(root: string, configuredFolder?: string, r
   };
 }
 
-export async function readImportExercises(root: string, folder: string, issues: ImportIssue[] = [], revisions?: RecordRevisions): Promise<ExerciseNote[]> {
+export async function readImportExercises(root: string, folder: string, issues: ImportIssue[] = [], revisions?: RecordRevisions, cache?: LedgerRecordCache): Promise<ExerciseNote[]> {
   const directory = `${folder}/Exercises`;
   let paths: string[];
   try {
@@ -270,10 +287,9 @@ export async function readImportExercises(root: string, folder: string, issues: 
     issues.push({ code: 'VAULT_DIRECTORY_UNREADABLE', path: directory, message: errorMessage(error) });
     return [];
   }
-  const exercises = await readRecords(paths, async (path) => {
-    const exercise = readNote(await readRecordText(root, path, revisions));
-    return exercise ? { ...exercise, path } : null;
-  }, 'exercise note', (exercise) => exercise.id, issues);
+  cache?.exercises.retain(paths);
+  const exercises = await readRecords(paths, (path) => readRecord(root, path, (text) =>
+    readExerciseNote(path, text), revisions, cache?.exercises), 'exercise note', (exercise) => exercise.id, issues);
   return exercises.sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -282,9 +298,11 @@ async function recordRevision(root: string, path: string): Promise<string | unde
   if (stat.isFile()) return diskFileRevision(stat);
 }
 
-async function readRecordText(root: string, path: string, revisions?: RecordRevisions): Promise<string> {
-  if (revisions) revisions.set(path, await recordRevision(root, path).catch(() => undefined));
-  return readFile(join(root, path), 'utf8');
+async function readRecord<T>(root: string, path: string, parse: (text: string) => T, revisions?: RecordRevisions, cache?: ParsedRecords<T>): Promise<T> {
+  const revision = cache || revisions ? await recordRevision(root, path).catch(() => undefined) : undefined;
+  revisions?.set(path, revision);
+  const read = () => readFile(join(root, path), 'utf8');
+  return cache ? cache.read(path, revision, read, parse) : parse(await read());
 }
 
 export async function unchangedImportVaultRecords(root: string, folder: string, revisions: RecordRevisions, committedPath: string): Promise<boolean> {

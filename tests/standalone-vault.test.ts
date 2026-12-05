@@ -1,15 +1,18 @@
 import assert from 'node:assert/strict';
-import fs, { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import fs, { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import timers from 'node:timers/promises';
 import { stringify } from 'yaml';
-import { readImportVault } from '../scripts/import-vault.ts';
+import { readImportVault, writeAutomaticCsv } from '../scripts/import-vault.ts';
+import { startStandalone } from '../scripts/standalone-server.ts';
 import { editStandaloneWorkout, listStandalonePlans, refreshStandaloneCsv, saveStandaloneSet, type StandaloneVault } from '../scripts/standalone-vault.ts';
+import { automaticCsvLockTarget, withDesktopAutomaticCsvLock } from '../src/desktop-journal-settings.ts';
 import { toCsv } from '../src/exports.ts';
-import { changeWorkout, createWorkout, exerciseFrontmatter, makeId, type WorkoutSet } from '../src/model.ts';
+import { journalSettingsFile } from '../src/journal-paths.ts';
+import { changeWorkout, createWorkout, exerciseFrontmatter, localDate, makeDaySetId, makeId, type LedgerData, type WorkoutFile, type WorkoutSet } from '../src/model.ts';
 import { PlanPickerRepository } from '../src/repo/plan-repository.ts';
 
 const folder = 'Training/Strength';
@@ -30,6 +33,136 @@ async function testVault(context: TestContext) {
   await writeExercise(false);
   return { root, writeExercise };
 }
+
+void test('standalone opens an empty day and commits while history and the shared CSV lock are held', { timeout: 12000 }, async (context) => {
+  const { root } = await testVault(context);
+  await writeFile(join(root, journalSettingsFile), JSON.stringify({ journalFolder: folder }));
+  const chosen = `${folder}/Exercises/Bench Press.md`;
+  for (let index = 0; index < 12; index++) {
+    const note = { ...exercise, id: makeId(), name: `Exercise ${index}`, aliases: [] };
+    await writeFile(join(root, folder, 'Exercises', `${note.name}.md`), `---\n${stringify(exerciseFrontmatter(note))}---\n`);
+  }
+  const date = localDate();
+  const historicalDirectory = `${folder}/Workouts/2001`;
+  const historicalPath = `${historicalDirectory}/2001-01-01.json`;
+  const dayPath = `${folder}/Workouts/${date.slice(0, 4)}/${date}-day.json`;
+  const historical = changeWorkout(createWorkout('2001-01-01'), { kind: 'add', set: {
+    id: makeId(), exerciseId: exercise.id, exerciseName: exercise.name, reps: 5, load: { mode: 'weight', value: 75, unit: 'lb' }, warmup: false,
+  } });
+  await mkdir(join(root, historicalDirectory), { recursive: true });
+  await writeFile(join(root, historicalPath), JSON.stringify(historical));
+  const csvPath = join(root, folder, 'Exports/rep-journal.csv');
+  const previous = await readImportVault(root, folder);
+  await writeAutomaticCsv(previous);
+
+  function gate() {
+    let open = () => {};
+    const promise = new Promise<void>((resolve) => { open = resolve; });
+    return { open, promise };
+  }
+  const enteredHistory = gate();
+  const releaseHistory = gate();
+  const enteredOtherHost = gate();
+  const releaseOtherHost = gate();
+  const otherHost = withDesktopAutomaticCsvLock(fs, join(root, automaticCsvLockTarget), timers.setTimeout, async () => {
+    enteredOtherHost.open();
+    await releaseOtherHost.promise;
+    await writeAutomaticCsv(previous);
+  });
+  await enteredOtherHost.promise;
+  const bodies: string[] = [];
+  const metadata: string[] = [];
+  const normalized = (path: unknown) => String(path).replace(/\\/g, '/');
+  const actualRead = readFile;
+  const reads = context.mock.method(fs, 'readFile', new Proxy(readFile, { apply(target, receiver, args: Parameters<typeof readFile>) {
+    const path = normalized(args[0]);
+    if (path.includes('/Exercises/') || path.includes('/Workouts/')) bodies.push(path);
+    return Reflect.apply(target, receiver, args);
+  } }));
+  const stats = context.mock.method(fs, 'lstat', new Proxy(lstat, { apply(target, receiver, args: Parameters<typeof lstat>) {
+    metadata.push(normalized(args[0]));
+    return Reflect.apply(target, receiver, args);
+  } }));
+  const lists = context.mock.method(fs, 'readdir', new Proxy(readdir, { apply(target, receiver, args: Parameters<typeof readdir>) {
+    const path = normalized(args[0]);
+    metadata.push(path);
+    if (path.endsWith(`/${historicalDirectory}`)) {
+      enteredHistory.open();
+      return releaseHistory.promise.then(() => Reflect.apply(target, receiver, args));
+    }
+    return Reflect.apply(target, receiver, args);
+  } }));
+  syncBuiltinESMExports();
+  const { server, origin } = await startStandalone(root, 0);
+  try {
+    const fullJournal = fetch(`${origin}/api/journal`, { signal: AbortSignal.timeout(6000) });
+    void fullJournal.catch(() => undefined);
+    await enteredHistory.promise;
+    const readDay = async () => {
+      const response = await fetch(`${origin}/api/journal/today`, { signal: AbortSignal.timeout(2000) });
+      assert.equal(response.status, 200);
+      return response.json() as Promise<LedgerData>;
+    };
+    const preview = await readDay();
+    assert.equal(preview.exercises.length, 13);
+    assert.deepEqual(preview.workouts, []);
+    const post = (route: string, body: unknown) => fetch(`${origin}/api/${route}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin }, body: JSON.stringify(body), signal: AbortSignal.timeout(2500),
+    });
+    const input = { date, workoutId: null, dayLog: true, exerciseId: exercise.id, setId: makeDaySetId(date), values: { weight: 80, reps: 5 } };
+    let last: WorkoutFile | undefined;
+    let firstMetadata = 0;
+    for (let count = 1; count <= 10; count++) {
+      input.setId = makeDaySetId(date);
+      bodies.length = metadata.length = 0;
+      const response = await post('sets', input);
+      assert.equal(response.status, 200, response.ok ? undefined : await response.text());
+      last = await response.json() as WorkoutFile;
+      assert.equal(last.path, dayPath);
+      assert.equal(last.workout.sets.length, count);
+      assert.deepEqual(bodies.map((path) => path.slice(path.lastIndexOf(`/${folder}/`) + 1)), count === 1 ? [chosen] : [chosen, dayPath]);
+      assert.ok(metadata.every((path) => !path.includes('/2001') && (!path.includes('/Exercises/') || path.endsWith(`/${chosen}`))));
+      if (count === 1) firstMetadata = metadata.length;
+      if (count === 10) assert.equal(metadata.length, firstMetadata);
+    }
+    const replies = await Promise.all([post('sets', input), post('sets', input)]);
+    for (const reply of replies) {
+      assert.equal(reply.status, 200);
+      assert.deepEqual(await reply.json(), last);
+    }
+    assert.equal((await post('sets', { ...input, values: { weight: 90, reps: 5 } })).status, 400);
+    assert.deepEqual((await readDay()).workouts, [last]);
+    assert.equal(await actualRead(csvPath, 'utf8'), toCsv(previous.data));
+    releaseHistory.open();
+    assert.equal((await fullJournal).status, 200);
+    releaseOtherHost.open();
+    await otherHost;
+    const expected = toCsv((await readImportVault(root, folder)).data);
+    for (let attempt = 0; attempt < 80; attempt++) {
+      if (await actualRead(csvPath, 'utf8') === expected) break;
+      await timers.setTimeout(25);
+    }
+    assert.equal(await actualRead(csvPath, 'utf8'), expected);
+
+    await writeFile(join(root, historicalPath), '{');
+    const newSet = await post('sets', { ...input, setId: makeDaySetId(date) });
+    assert.equal(newSet.status, 200);
+    assert.equal((await post('exports', { format: 'automatic-csv' })).status, 400);
+    assert.equal(await actualRead(csvPath, 'utf8'), expected);
+    await writeFile(join(root, historicalPath), JSON.stringify(historical).replace('"value":75', '"value":95'));
+    assert.equal((await post('exports', { format: 'automatic-csv' })).status, 200);
+    assert.equal(await actualRead(csvPath, 'utf8'), toCsv((await readImportVault(root, folder)).data));
+  } finally {
+    releaseHistory.open();
+    releaseOtherHost.open();
+    await otherHost;
+    await new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections(); });
+    reads.mock.restore();
+    stats.mock.restore();
+    lists.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
 
 void test('standalone plan picker reads only changed or previously unavailable candidates', async (context) => {
   const { root, writeExercise } = await testVault(context);

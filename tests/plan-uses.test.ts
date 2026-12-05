@@ -39,6 +39,25 @@ function active(uses: PlanUses, date: string, path: string, notes = dated): Plan
   return use;
 }
 
+void test('split attempts have independent, resumable positions even for a dated plan with the same path', async () => {
+  const storage = memoryStorage();
+  const uses = new PlanUses(() => storage, 'vault');
+  const set: WorkoutSet = { id: 'set', exerciseId: 'bench', exerciseName: 'Bench press', reps: 8, warmup: false };
+  uses.log(uses.split(first, 'attempt-a'), set);
+  assert.equal(uses.split(first, 'attempt-a').exercise, 1);
+  assert.equal(active(uses, firstDay, first.path).exercise, 0);
+  uses.move(uses.split(first, 'attempt-a'), 1);
+  const reopened = new PlanUses(() => storage, 'vault');
+  await reopened.refreshManual(firstDay, dated, async () => { throw new Error('Split progress must not load as a manual plan.'); });
+  assert.equal(reopened.split(first, 'attempt-a').section, 1);
+  reopened.move(reopened.split(first, 'attempt-a'), 0, 1);
+  assert.equal(reopened.split(first, 'attempt-a').exercise, 1);
+  assert.equal(reopened.split(first, 'attempt-b').exercise, 0);
+  assert.deepEqual(reopened.active(firstDay, []).map(({ path }) => path), []);
+  reopened.clearSplit(reopened.split(first, 'attempt-a'));
+  assert.equal(reopened.split(first, 'attempt-a').exercise, 0);
+});
+
 void test('dated uses advance, stop, and restart independently across reloads', async () => {
   const storage = memoryStorage();
   const firstPane = new PlanUses(() => storage, 'vault');

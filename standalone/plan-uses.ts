@@ -5,7 +5,7 @@ import { advanceWorkoutPlan, type parseWorkoutPlan, type WorkoutPlan } from '../
 
 type Position = { section: number; exercise: number };
 type SavedPlan = PlanNote & Position & { signature: string };
-type PlanIdentity = { date: string; path: string };
+type PlanIdentity = { date: string; path: string; splitAttempt?: string };
 type RecordForDay = PlanIdentity & { revision: number } & (
   | { status: 'dated' | 'manual'; title: string; fingerprint: string; section: number; exercise: number }
   | { status: 'stopped' }
@@ -13,13 +13,13 @@ type RecordForDay = PlanIdentity & { revision: number } & (
 type ReadPlan = (path: string) => Promise<ReturnType<typeof parseWorkoutPlan>>;
 type PlanStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>;
 
-export type PlanUse = DatedPlanNote & Position & { revision: number };
+export type PlanUse = DatedPlanNote & Position & { revision: number; splitAttempt?: string };
 
 export function plannedExercise(use: PlanUse) {
   return use.plan.sections[use.section].exercises[use.exercise];
 }
 
-const useKey = ({ date, path }: PlanIdentity) => JSON.stringify([date, path]);
+const useKey = ({ date, path, splitAttempt }: PlanIdentity) => JSON.stringify(splitAttempt ? [date, path, splitAttempt] : [date, path]);
 
 function isSavedPlan(value: unknown): value is SavedPlan {
   return isRecord(value) && typeof value.path === 'string' && typeof value.title === 'string' &&
@@ -30,7 +30,8 @@ function isSavedPlan(value: unknown): value is SavedPlan {
 
 function isRecordForDay(value: unknown): value is RecordForDay {
   if (!isRecord(value) || !isDate(value.date) || typeof value.path !== 'string' ||
-    typeof value.revision !== 'number' || !Number.isSafeInteger(value.revision) || value.revision < 1) return false;
+    typeof value.revision !== 'number' || !Number.isSafeInteger(value.revision) || value.revision < 1 ||
+    (value.splitAttempt !== undefined && typeof value.splitAttempt !== 'string')) return false;
   if (value.status === 'stopped') return true;
   return (value.status === 'dated' || value.status === 'manual') && typeof value.title === 'string' &&
     typeof value.section === 'number' && Number.isInteger(value.section) &&
@@ -74,7 +75,7 @@ export class PlanUses {
   async refreshManual(date: string, datedPlans: readonly DatedPlanNote[], readPlan: ReadPlan): Promise<boolean> {
     const records = this.recordsFor(date);
     const changed = await Promise.all([...records].map(async ([key, record]) => {
-      if (record.status !== 'manual') return false;
+      if (record.status !== 'manual' || record.splitAttempt) return false;
       const current = datedPlans.find(({ path }) => path === record.path);
       const plan = current?.plan ?? await readPlan(record.path).then((result) => result.plan).catch(() => undefined);
       if (this.latest(record)?.revision !== record.revision) return false;
@@ -90,7 +91,7 @@ export class PlanUses {
     const plans = new Map(datedPlans.filter((note) => note.date === date).map((note) => [useKey(note), note]));
     const records = this.recordsFor(date);
     for (const [key, record] of records) {
-      if (record.status !== 'manual' || plans.has(key)) continue;
+      if (record.status !== 'manual' || record.splitAttempt || plans.has(key)) continue;
       const current = this.manualPlans.get(key);
       if (current?.fingerprint === record.fingerprint) {
         plans.set(key, { date, path: record.path, title: record.title, plan: current.plan });
@@ -112,6 +113,19 @@ export class PlanUses {
     this.write({ ...note, section: 0, exercise: 0, revision }, dated ? 'dated' : 'manual');
   }
 
+  split(note: DatedPlanNote, splitAttempt: string): PlanUse {
+    const record = this.latest({ ...note, splitAttempt });
+    const position = record?.status === 'manual' && record.fingerprint === this.fingerprint(note.plan) && validPosition(note.plan, record)
+      ? { section: record.section, exercise: record.exercise } : { section: 0, exercise: 0 };
+    return { ...note, ...position, splitAttempt, revision: record?.revision ?? 0 };
+  }
+
+  clearSplit(use: PlanUse): void {
+    const key = useKey(use);
+    try { this.storage().removeItem(this.prefix + key); } catch { /* Storage can be unavailable. */ }
+    this.unsaved.delete(key);
+  }
+
   stop(use: PlanUse): void {
     if ((this.latest(use)?.revision ?? 0) !== use.revision) return;
     this.manualPlans.delete(useKey(use));
@@ -122,11 +136,11 @@ export class PlanUses {
     if (!validPosition(use.plan, { section, exercise })) return;
     const current = this.latest(use);
     if ((current?.revision ?? 0) !== use.revision || current?.status === 'stopped') return;
-    if (current?.status === 'manual') {
+    if (current?.status === 'manual' && !use.splitAttempt) {
       const plan = this.manualPlans.get(useKey(use))?.plan;
       if (!plan || this.fingerprint(plan) !== this.fingerprint(use.plan)) return;
     }
-    this.write({ ...use, section, exercise }, current?.status === 'manual' ? 'manual' : 'dated');
+    this.write({ ...use, section, exercise }, use.splitAttempt || current?.status === 'manual' ? 'manual' : 'dated');
   }
 
   log(use: PlanUse, set: WorkoutSet): void {
@@ -151,12 +165,12 @@ export class PlanUses {
   }
 
   private write(use: PlanUse, status: 'dated' | 'manual'): boolean {
-    const { date, path, title, section, exercise, plan, revision } = use;
+    const { date, path, title, section, exercise, plan, revision, splitAttempt } = use;
     const fingerprint = this.fingerprint(plan);
     const key = useKey(use);
-    if (status === 'manual') this.manualPlans.set(key, { plan, fingerprint });
+    if (status === 'manual' && !splitAttempt) this.manualPlans.set(key, { plan, fingerprint });
     else this.manualPlans.delete(key);
-    return this.save({ date, path, title, section, exercise, revision: revision + 1, fingerprint, status });
+    return this.save({ date, path, title, section, exercise, revision: revision + 1, fingerprint, status, splitAttempt });
   }
 
   private save(record: RecordForDay): boolean {

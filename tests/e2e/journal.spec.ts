@@ -1,6 +1,7 @@
 import { expect } from '@playwright/test';
 import { mkdir, readFile, readdir, stat, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { startStandalone } from '../../scripts/standalone-server.ts';
 import { journalSettingsFile } from '../../src/journal-paths.ts';
 import { createWorkout, localDate, makeId, parseWorkout } from '../../src/model.ts';
 import { exerciseId, exerciseName, test } from './obsidian.ts';
@@ -149,7 +150,18 @@ test('keeps the active plan controls working after closing and reopening the jou
   await expect(viewPlan).toHaveCount(0);
 });
 
-test('shows the matching current sets and celebrates exact-rep improvements in Obsidian', async ({ obsidian: { page, vault } }) => {
+test('shows the matching daily sets and celebrates exact-rep improvements in Obsidian', async ({ obsidian: { page, vault } }) => {
+  const previousDay = '2026-11-25';
+  const baseline = createWorkout(previousDay);
+  baseline.sets.push({
+    id: makeId(), exerciseId, exerciseName, reps: 15, warmup: false,
+    load: { mode: 'weight', unit: 'lb', value: 15 },
+  });
+  const workoutFolder = join(vault, 'Rep Journal', 'Workouts', '2026');
+  await mkdir(workoutFolder, { recursive: true });
+  const baselineFile = join(workoutFolder, previousDay + '.json');
+  await writeFile(baselineFile, JSON.stringify(baseline, null, 2));
+  await page.clock.setFixedTime(new Date(2026, 10, 26, 12));
   await page.getByLabel('Open workout log', { exact: true }).click();
   const journal = page.locator('.rep-journal-modern');
   const chooseExercise = async () => {
@@ -168,23 +180,16 @@ test('shows the matching current sets and celebrates exact-rep improvements in O
     await expect(journal.getByLabel('Reps', { exact: true })).toHaveValue('');
   };
   const toast = journal.locator('.record-toast');
+  await expect(journal.getByText('No sets logged for this day.', { exact: true })).toBeVisible();
+  await expect(journal.getByRole('button', { name: 'Follow a plan', exact: true })).toBeVisible();
   await chooseExercise();
-  await save('15', '15');
-  await expect(toast).toBeEmpty();
-  await expect(journal.locator('.record-badge')).toHaveCount(0);
-  const workoutFolder = join(vault, 'Rep Journal', 'Workouts');
-  const [baselinePath] = (await readdir(workoutFolder, { recursive: true })).filter((path) => path.endsWith('.json'));
-  const baselineFile = join(workoutFolder, baselinePath);
-  await back.click();
-  await journal.getByLabel("Today's session").selectOption({ label: 'New workout' });
-  await chooseExercise();
-  await expect(journal.getByRole('heading', { name: 'Current session' })).toHaveCount(0);
+  await expect(journal.getByRole('heading', { name: 'Today’s sets' })).toHaveCount(0);
   await expect(journal.locator('.last-session')).toContainText('15 lb · 15 reps');
   await save('10', '15');
   await expect(journal.getByRole('heading', { name: exerciseName, exact: true })).toBeVisible();
   await expect(toast).toBeEmpty();
 
-  await expect(journal.locator('.session-reference h2')).toHaveText(['Current session', 'Last session']);
+  await expect(journal.locator('.session-reference h2')).toHaveText(['Today’s sets', 'Previous workout day']);
   await expect(journal.locator('.session-reference').first()).toContainText('10 lb · 15 reps');
   await expect(journal.getByLabel('Weight (lb)', { exact: true })).toHaveValue('10');
   const pane = page.locator('.rep-journal-modern-content');
@@ -215,7 +220,7 @@ test('shows the matching current sets and celebrates exact-rep improvements in O
   }
   const original = await readFile(baselineFile, 'utf8');
   const revision = await stat(baselineFile);
-  const replacement = original.replace('"value": 15,', '"value": 25,');
+  const replacement = original.replace('"value": 15', '"value": 25');
   expect(replacement).not.toBe(original);
   expect(replacement).toHaveLength(original.length);
   await writeFile(baselineFile, replacement);
@@ -223,7 +228,6 @@ test('shows the matching current sets and celebrates exact-rep improvements in O
   await save('20', '15');
   await expect(journal.locator('.session-reference').first().getByRole('listitem')).toHaveCount(2);
   await back.click();
-  await expect(journal.getByLabel("Today's session").locator('option:checked')).toHaveText('Automatic');
   await expect(toast).toBeEmpty();
   await expect(journal.locator('.record-badge')).toHaveCount(0);
   await journal.getByRole('button', { name: `Edit set 2 for ${exerciseName}`, exact: true }).click();
@@ -247,14 +251,14 @@ test('shows the matching current sets and celebrates exact-rep improvements in O
   await expect(history.getByRole('img', { name: '15-rep PR', exact: true })).toBeVisible();
 });
 
-test('opens Progress at the workout session and opens the latest session from the menu', async ({ obsidian: { page, vault } }) => {
+test('opens Progress at the latest set owner for the selected day', async ({ obsidian: { page, vault } }) => {
   const historicalDate = '2001-01-02';
   const today = localDate();
   const folder = join(vault, 'Rep Journal', 'Workouts');
   for (const [date, hour, weight] of [[historicalDate, '09', 80], [historicalDate, '12', 100], [today, '09', 120]] as const) {
     const workout = createWorkout(date);
     workout.createdAt = `${date}T${hour}:00:00.000Z`;
-    for (const [reps, value] of [[1, weight], [8, weight - 30], [15, weight - 50]]) {
+    for (const [reps, value] of [[1, weight], [8, weight - (date === today ? 20 : 30)], [15, weight - 50]]) {
       workout.sets.push({ id: makeId(), exerciseId, exerciseName, reps, warmup: false, load: { mode: 'weight', value, unit: 'lb' } });
     }
     await mkdir(join(folder, date.slice(0, 4)), { recursive: true });
@@ -263,7 +267,7 @@ test('opens Progress at the workout session and opens the latest session from th
 
   await page.getByLabel('Open workout log', { exact: true }).click();
   const journal = page.locator('.rep-journal-modern');
-  await journal.getByRole('button', { name: 'Previous workout', exact: true }).click();
+  await journal.getByRole('button', { name: 'Previous workout day', exact: true }).click();
   const labels = ['1-rep PR', '8-rep PR', '15-rep PR'];
   const badges = journal.locator('.record-badge');
   await expect(badges).toHaveText(labels);
@@ -275,7 +279,21 @@ test('opens Progress at the workout session and opens the latest session from th
   const expanded = journal.getByRole('region', { name: 'Exercise history' }).locator('details[open]');
   await expect(journal.getByRole('button', { name: 'All time' })).toHaveAttribute('aria-pressed', 'true');
   await expect(detail).toContainText(`${historicalDate} · Session 2`);
-  await expect(detail).toContainText('Estimated 1RM 100.0 lb');
+  await expect(detail).toContainText('Lifted 100.0 lb');
+  await expect(detail).not.toContainText('Epley');
+  const chart = journal.locator('.strength-chart-plot');
+  const band = chart.locator('.line-band');
+  const edges = band.locator('path[stroke-dasharray]');
+  await expect(chart.locator('.line-marker')).toHaveCount(3);
+  await expect(edges).toHaveAttribute('d', /^M.*L.*M.*L/);
+  await expect(edges).toHaveCSS('stroke-dasharray', '5px, 4px');
+  await expect(edges).toHaveCSS('stroke', await chart.locator('.line-series').evaluate(el => getComputedStyle(el).stroke));
+  const marker = chart.locator('.line-marker').last();
+  await marker.click();
+  await expect(marker).toHaveClass(/is-selected/);
+  await expect(detail).toContainText('Epley 126.7 lb · Brzycki 124.1 lb');
+  await journal.getByRole('button', { name: 'Previous estimated 1RM' }).click();
+  await expect(detail).toContainText('Lifted 100.0 lb');
   await expect(selectedMarker).toHaveCount(1);
   await expect(expanded.locator('summary')).toContainText(`${historicalDate} · Session 2`);
   await expect(expanded.locator('.record-badge')).toHaveText(labels);
@@ -286,111 +304,132 @@ test('opens Progress at the workout session and opens the latest session from th
   await journal.getByRole('button', { name: 'Menu', exact: true }).click();
   await journal.getByRole('button', { name: 'Progress', exact: true }).click();
   await expect(detail).toContainText(today);
-  await expect(detail).toContainText('Estimated 1RM 120.0 lb');
+  await expect(detail).toContainText('Estimated 1RM 125.4 lb');
   await expect(expanded.locator('summary')).toContainText(today);
   await expect(journal.getByRole('button', { name: 'Back to workout' })).toHaveCount(0);
 });
 
-test('splits Today at save time and lets the calendar select a session by its set times', async ({ obsidian: { page } }) => {
-  const at = (hour: number, minute: number) => new Date(2026, 10, 26, hour, minute);
-  await page.clock.setFixedTime(at(8, 0));
+test('logs sets hours apart on one day and navigates by date', async ({ obsidian: { page, vault } }) => {
+  const day = '2026-11-26';
+  const olderDay = '2026-11-25';
+  const workout = createWorkout(olderDay);
+  workout.sets.push({ id: makeId(), exerciseId, exerciseName, reps: 3, load: { mode: 'bodyweight' }, warmup: false });
+  const folder = join(vault, 'Rep Journal', 'Workouts', '2026');
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, olderDay + '.json'), JSON.stringify(workout));
+  await page.clock.setFixedTime(new Date(2026, 10, 26, 8));
   await page.getByLabel('Open workout log', { exact: true }).click();
   const journal = page.locator('.rep-journal-modern');
-  const picker = journal.getByLabel("Today's session");
-  const logAnother = journal.getByRole('button', { name: `Log another set for ${exerciseName}` });
-  const submitSet = async () => {
+  const button = (name: string) => journal.getByRole('button', { name, exact: true });
+  const reps = journal.getByLabel('Reps', { exact: true });
+  const rows = journal.locator('.log-groups .set-row');
+  const logSet = async (count: string) => {
     await journal.getByLabel('Weight (lb)', { exact: true }).fill('25');
-    await journal.getByLabel('Reps', { exact: true }).fill('8');
-    await journal.getByRole('button', { name: 'Log set', exact: true }).click();
-    await expect(journal.getByLabel('Reps', { exact: true })).toHaveValue('');
+    await reps.fill(count);
+    await button('Log set').click();
+    await expect(reps).toHaveValue('');
   };
-  const save = async () => {
-    await submitSet();
-    await journal.getByRole('button', { name: '← Workout log', exact: true }).click();
-    await expect(logAnother).toBeVisible();
-  };
-  await journal.getByRole('button', { name: '+ Log set' }).click();
-  await journal.getByRole('searchbox', { name: 'Search exercises' }).fill(exerciseName);
-  await journal.getByRole('button', { name: exerciseName, exact: true }).click();
-  await save();
-  await expect(picker.locator('option')).toHaveText(['Automatic', 'Session 1', 'New workout']);
-  await journal.getByRole('button', { name: 'Calendar', exact: true }).click();
-  await journal.getByLabel('Workout date', { exact: true }).fill('2026-11-25');
-  await journal.getByRole('button', { name: 'Go to date', exact: true }).click();
-  await journal.getByRole('button', { name: 'Calendar', exact: true }).click();
+  await expect(button('Follow a plan')).toBeVisible();
+  await button('+ Log set').click();
+  await button(exerciseName).click();
+  await expect(journal.getByRole('heading', { name: 'Previous workout day', exact: true })).toBeVisible();
+  await logSet('8');
+  await page.clock.setFixedTime(new Date(2026, 10, 26, 20));
+  await logSet('9');
+  await expect(journal.getByRole('heading', { name: 'Today’s sets', exact: true })).toBeVisible();
+  await button('← Workout log').click();
+  await expect(rows).toHaveCount(2);
+  expect((await readdir(folder)).filter(path => path.startsWith(day))).toHaveLength(1);
+  await expect(journal.getByRole('combobox')).toHaveCount(0);
+
+  await button('Previous workout day').click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText('3 reps');
+  await button(`Log another set for ${exerciseName}`).click();
+  await expect(journal.getByRole('heading', { name: 'Sets on this day', exact: true })).toBeVisible();
+  await button('← Workout log').click();
+  await button('Next workout day').click();
+  await expect(rows).toHaveCount(2);
+
+  await button('Calendar').click();
+  await journal.getByLabel('Workout date', { exact: true }).fill(olderDay);
+  await button('Go to date').click();
+  await expect(rows).toHaveCount(1);
+  await button('Calendar').click();
   const today = journal.locator('.calendar-day[aria-current="date"]');
   await expect(today).toHaveAttribute('aria-pressed', 'false');
   await expect(journal.locator('.calendar-day[aria-pressed="true"]')).toHaveText('25');
   await today.click();
-  await expect(picker.locator('option:checked')).toHaveText('Automatic');
-  await page.clock.setFixedTime(at(8, 59));
-  await logAnother.click();
-  await expect(journal.getByRole('heading', { name: 'Current session' })).toBeVisible();
-  await page.clock.setFixedTime(at(9, 0));
-  await save();
-  await page.clock.setFixedTime(at(9, 25));
-  await logAnother.click();
-  await save();
-  const [first, start, end] = await page.evaluate((times) => {
-    const formatter = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
-    return times.map((time) => formatter.format(time));
-  }, [at(8, 0), at(9, 0), at(9, 25)].map(Number));
-  await expect(picker.locator('option')).toHaveText([
-    'Automatic', `${first} · Session 1`, `${start}–${end} · Session 2`, 'New workout',
-  ]);
-  await journal.getByRole('button', { name: 'Calendar', exact: true }).click();
-  await today.click();
-  await expect(today).toHaveAttribute('aria-pressed', 'true');
-  const sessionChoice = journal.getByRole('button', { name: `${start}–${end} · Session 2 · 2 sets · ${exerciseName}`, exact: true });
-  await expect(sessionChoice).toBeVisible();
-  const narrowPane = await page.addStyleTag({ content: '.rep-journal-modern-content { width: 180px; }' });
-  const textFits = await sessionChoice.evaluate(button => {
-    const range = button.ownerDocument.createRange();
-    range.selectNodeContents(button);
-    const text = range.getBoundingClientRect();
-    const box = button.getBoundingClientRect();
-    return range.getClientRects().length >= 3 && text.top >= box.top && text.bottom <= box.bottom;
-  });
-  await narrowPane.evaluate(style => style.parentNode?.removeChild(style));
-  expect(textFits).toBe(true);
-  await journal.getByRole('button', { name: `${first} · Session 1 · 1 set · ${exerciseName}`, exact: true }).click();
-  await page.clock.setFixedTime(at(11, 0));
-  await logAnother.click();
-  await save();
-  await expect(journal.locator('.log-groups .set-row')).toHaveCount(2);
-  await expect(picker.locator('option:checked')).toContainText('Session 1');
-  await journal.getByRole('button', { name: `Edit set 2 for ${exerciseName}`, exact: true }).click();
-  await expect(journal.getByText(`${exerciseName} · Set 2`, { exact: true })).toBeVisible();
-  await expect(journal.getByText(/^2026-11-26 · .*Session 1$/)).toBeVisible();
-  await journal.getByRole('button', { name: '← Workout log', exact: true }).click();
-  await picker.selectOption({ label: 'Automatic' });
-  await logAnother.click();
-  await expect(journal.getByRole('heading', { name: 'Current session' })).toHaveCount(0);
-  await save();
-  await expect(picker.locator('option')).toHaveCount(5);
+  await expect(rows).toHaveCount(2);
+  await expect(journal.locator('.calendar-day')).toHaveCount(0);
+});
 
-  // While the form for session 3 is open, another device removes that session.
-  await picker.selectOption({ label: `${start}–${end} · Session 2` });
-  await logAnother.click();
-  await save();
-  await picker.selectOption({ label: 'Automatic' });
-  await logAnother.click();
-  await page.evaluate(async () => window.app.vault.adapter.remove('Rep Journal/Workouts/2026/2026-11-26-3.json'));
-  await save();
-  await expect(journal.locator('.session-title')).toContainText('Session 2');
-  await expect(journal.locator('.log-groups .set-row')).toHaveCount(4);
-  await expect(picker.locator('option')).toHaveCount(4);
+test('edits legacy sets and notes in their original files from one workout day', async ({ obsidian: { page, vault } }) => {
+  const date = '2001-01-02';
+  const folder = join(vault, 'Rep Journal', 'Workouts', '2001');
+  await mkdir(folder, { recursive: true });
+  const paths = [join(folder, `${date}.json`), join(folder, `${date}-2.json`)];
+  const owners = [createWorkout(date), createWorkout(date)];
+  for (const [index, workout] of owners.entries()) {
+    workout.createdAt = `${date}T${index === 0 ? '08' : '20'}:00:00.000Z`;
+    workout.notes = `Original note ${index + 1}`;
+    workout.sets.push({
+      id: makeId(), exerciseId, exerciseName, reps: index + 4, warmup: false,
+      load: { mode: 'weight', unit: 'lb', value: (index + 1) * 25 },
+    });
+    await writeFile(paths[index], JSON.stringify(workout));
+  }
 
-  // New workout applies to the first set. Keep the form open across the automatic split.
-  await picker.selectOption({ label: 'New workout' });
-  await journal.getByRole('button', { name: '+ Log set', exact: true }).click();
-  await journal.getByRole('button', { name: exerciseName, exact: true }).click();
-  await submitSet();
-  await page.clock.setFixedTime(at(12, 0));
-  await submitSet();
-  await journal.getByRole('button', { name: '← Workout log', exact: true }).click();
-  await expect(journal.locator('.session-title')).toContainText('Session 4');
-  await expect(journal.locator('.log-groups .set-row')).toHaveCount(1);
+  const open = () => page.getByLabel('Open workout log', { exact: true }).click();
+  await open();
+  const journal = page.locator('.rep-journal-modern');
+  const button = (name: string) => journal.getByRole('button', { name, exact: true });
+  const setRows = journal.locator('.log-groups .set-row');
+  const goToDay = async () => {
+    await button('Calendar').click();
+    await journal.getByLabel('Workout date', { exact: true }).fill(date);
+    await button('Go to date').click();
+  };
+  await goToDay();
+  await expect(setRows).toHaveCount(2);
+  await expect(journal.getByRole('heading', { name: exerciseName, exact: true })).toHaveCount(1);
+  await button(`Edit set 2 for ${exerciseName}`).click();
+  await journal.getByLabel('Reps', { exact: true }).fill('7');
+  await button('Save set').click();
+  await expect(setRows.nth(1)).toContainText('7 reps');
+
+  for (const index of [0, 1]) {
+    const note = journal.locator('.session-notes').filter({
+      has: page.getByText(`Workout note ${index + 1}`, { exact: true }),
+    });
+    const field = note.getByLabel('Notes', { exact: true });
+    if (!(await field.isVisible())) await note.locator('summary').click();
+    await expect(field).toHaveValue(owners[index].notes);
+    await field.fill(`Revised note ${index + 1}`);
+    const saveNote = note.getByRole('button', { name: 'Save notes', exact: true });
+    await saveNote.click();
+    await expect.poll(async () => parseWorkout(await readFile(paths[index], 'utf8')).notes)
+      .toBe(`Revised note ${index + 1}`);
+    await expect(saveNote).toBeDisabled();
+  }
+  expect((await readdir(folder)).sort()).toEqual([`${date}-2.json`, `${date}.json`]);
+  for (const [index, path] of paths.entries()) {
+    const workout = parseWorkout(await readFile(path, 'utf8'));
+    expect(workout).toMatchObject({
+      id: owners[index].id, notes: `Revised note ${index + 1}`,
+      sets: [{ id: owners[index].sets[0].id, reps: index === 0 ? 4 : 7 }],
+    });
+  }
+
+  await page.reload();
+  await open();
+  await goToDay();
+  await expect(setRows).toHaveCount(2);
+  await expect(setRows.first()).toContainText('4 reps');
+  await expect(setRows.last()).toContainText('7 reps');
+  for (const index of [0, 1]) {
+    await expect(journal.getByLabel('Notes', { exact: true }).nth(index)).toHaveValue(`Revised note ${index + 1}`);
+  }
 });
 
 test('shows a completed set when Today is reopened during its save', async ({ obsidian: { page } }) => {
@@ -402,15 +441,14 @@ test('shows a completed set when Today is reopened during its save', async ({ ob
   await journal.getByLabel('Weight (lb)', { exact: true }).fill('135');
   await journal.getByLabel('Reps', { exact: true }).fill('5');
   await page.evaluate(() => {
-    const vault = window.app.vault;
-    const create = vault.create.bind(vault);
-    vault.create = async (...args) => {
-      const file = await create(...args);
-      if (file.path.startsWith('Rep Journal/Workouts/') && file.path.endsWith('.json')) {
+    const fs = window.process.getBuiltinModule('node:fs/promises');
+    const rename = fs.rename.bind(fs);
+    fs.rename = async (from, to) => {
+      await rename(from, to);
+      if (String(to).endsWith('-day.json')) {
         document.body.dataset.setSave = 'waiting';
         await new Promise<void>((resolve) => window.addEventListener('resume-set-save', () => resolve(), { once: true }));
       }
-      return file;
     };
   });
   await journal.getByRole('button', { name: 'Log set', exact: true }).click();
@@ -512,7 +550,7 @@ test('logs, charts, and restores a weighted set offline', { tag: '@offline-chart
     };
   });
   await ribbon.click();
-  await expect(journal.getByText('No sets logged for this session.', { exact: true })).toBeVisible();
+  await expect(journal.getByText('No sets logged for this day.', { exact: true })).toBeVisible();
   await journal.getByRole('button', { name: '+ Log set', exact: true }).click();
   const search = journal.getByRole('searchbox', { name: 'Search exercises' });
   await expect(search).toBeFocused();
@@ -532,7 +570,7 @@ test('logs, charts, and restores a weighted set offline', { tag: '@offline-chart
   await expect(journal.getByLabel('Weight (lb)', { exact: true })).toHaveValue('135');
   await journal.getByLabel('Reps', { exact: true }).fill('5');
   await journal.getByRole('button', { name: 'Log set', exact: true }).click();
-  await expect(journal.getByRole('heading', { name: 'Current session' })).toBeVisible();
+  await expect(journal.getByRole('heading', { name: 'Today’s sets' })).toBeVisible();
   await journal.getByRole('button', { name: '← Workout log', exact: true }).click();
 
   const editSet = journal.getByRole('button', { name: `Edit set 1 for ${exerciseName}`, exact: true });
@@ -555,19 +593,41 @@ test('logs, charts, and restores a weighted set offline', { tag: '@offline-chart
   expect(ticks.length).toBeGreaterThan(1);
   expect(new Set(ticks.map(Number)).size).toBe(ticks.length);
   const detail = journal.locator('.strength-chart-detail');
-  await expect(detail).toContainText('Estimated 1RM 157.5 lb');
+  await expect(detail).toContainText('Estimated 1RM 154.7 lb');
+  await expect(detail).toContainText('Epley 157.5 lb · Brzycki 151.9 lb');
   await expect(detail).toContainText('Logged set · 5 reps · 135 lb');
+  const volumeMetric = journal.getByRole('combobox', { name: 'Weekly volume metric' });
+  const weeklyBars = journal.locator('.weekly-volume-plot .bar');
+  await expect(volumeMetric).toHaveValue('comparison');
+  const weekly = journal.getByRole('region', { name: 'Weekly volume', exact: true });
+  const comparison = weekly.getByRole('group', { name: 'Weekly reps and total weight lifted in lb' });
+  await expect(comparison.getByRole('button')).toHaveCount(1);
+  await expect(comparison.locator('.axis-left .value-axis-title')).toHaveText('Reps');
+  await expect(comparison.locator('.axis-right .value-axis-title')).toHaveText('Total weight lifted (lb)');
+  await expect(comparison.locator('style')).toHaveCount(0);
+  await expect(weekly.locator('.weekly-volume-reps')).toHaveText('5 reps');
+  await expect(weekly.locator('.weekly-volume-weight')).toHaveText('675 lb total weight lifted');
+  await volumeMetric.selectOption('sets');
+  await expect(weeklyBars).toHaveCount(1);
+  await expect(weeklyBars.locator('title')).toHaveText(/: 1$/);
+  await volumeMetric.selectOption('reps');
+  await expect(weeklyBars.locator('title')).toHaveText(/: 5$/);
+  await volumeMetric.selectOption('weight');
+  await expect(weeklyBars.locator('title')).toHaveText(/: 675 lb$/);
   const report: unknown = JSON.parse(await page.evaluate(async ({ exerciseName, date }) =>
     window.handleCli(['rep-journal:progress', `exercise=${exerciseName}`, `since=${date}`, 'format=json']),
   { exerciseName, date: workout.date }));
   expect(report).toMatchObject({
     exercise: { id: exerciseId, name: exerciseName }, unit: 'lb', issues: [],
-    sessions: [{ id: workout.id, sets: workout.sets, estimatedMax: { value: 157.5, setIndex: 0 }, personalRecordIndices: [] }],
+    sessions: [{ id: workout.id, sets: workout.sets, estimatedMax: { value: 154.6875, setIndex: 0 }, personalRecordIndices: [] }],
   });
   await expect(page.locator('html')).toHaveAttribute('data-chart-fetch-count', '0');
   expect(requests).toEqual([]);
   await journal.getByRole('button', { name: 'Back to workout', exact: true }).click();
   await expect(editSet).toBeVisible();
+  await journal.getByRole('button', { name: `View progress for ${exerciseName}`, exact: true }).click();
+  await expect(volumeMetric).toHaveValue('weight');
+  await expect(weeklyBars.locator('title')).toHaveText(/: 675 lb$/);
 
   await page.reload();
   await ribbon.click();
@@ -575,6 +635,31 @@ test('logs, charts, and restores a weighted set offline', { tag: '@offline-chart
   await expect(journal.getByRole('heading', { name: 'Edit set', exact: true })).toBeVisible();
   await expect(journal.getByLabel('Weight (lb)', { exact: true })).toHaveValue('135');
   await expect(journal.getByLabel('Reps', { exact: true })).toHaveValue('5');
+
+  await page.context().unroute(/^https?:\/\//);
+  const { server, origin } = await startStandalone(vault, 0);
+  try {
+    await page.goto(origin);
+    await page.getByRole('button', { name: `View progress for ${exerciseName}`, exact: true }).click();
+    const plot = journal.locator('.strength-chart-plot');
+    await expect(plot.locator('.line-marker')).toHaveCount(1);
+    await expect(plot.locator('style')).toHaveCount(0);
+    const fill = plot.locator('.line-band path[fill-opacity]');
+    const edge = plot.locator('.line-band path[stroke-dasharray]');
+    const accent = await plot.locator('.line-series').evaluate(el => getComputedStyle(el).stroke);
+    await expect(fill).toHaveCSS('fill', accent);
+    await expect(fill).toHaveCSS('fill-opacity', '0.18');
+    await expect(edge).toHaveCSS('stroke', accent);
+    await expect(edge).toHaveCSS('stroke-dasharray', '5px, 4px');
+    await expect(detail).toContainText('Epley 157.5 lb · Brzycki 151.9 lb');
+    await volumeMetric.selectOption('weight');
+    await expect(weeklyBars.locator('title')).toHaveText(/: 675 lb$/);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => {
+      if (error) reject(error);
+      else resolve();
+    }));
+  }
 });
 
 test('switches the open workout log to the configured folder and restores it on reload', async ({ obsidian: { page, vault } }) => {

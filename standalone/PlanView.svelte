@@ -2,7 +2,7 @@
   import type { PlanViewProps } from './plan-view.ts';
 
   let {
-    title, sourcePath, renderMarkdown, dateLabel, result, error, active, cannotLog,
+    title, sourcePath, renderMarkdown, dateLabel, result, error, active,
     onBack, onStartPlan, onStopPlan, onMove, onStartExercise, onDone,
   }: PlanViewProps = $props();
   let plan = $derived(result?.plan);
@@ -71,7 +71,7 @@
                 <h3>{exercise.name}</h3>
               {/if}
               {#if selected}
-                <button type="button" class="primary" aria-label={`Start ${exercise.name}`} disabled={cannotLog} onclick={onStartExercise}>Start</button>
+                <button type="button" class="primary" aria-label={`Start ${exercise.name}`} onclick={onStartExercise}>Start</button>
               {/if}
             </div>
             {@render notes(exercise.notes)}
