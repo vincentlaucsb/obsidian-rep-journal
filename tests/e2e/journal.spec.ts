@@ -408,8 +408,10 @@ test('edits legacy sets and notes in their original files from one workout day',
     await field.fill(`Revised note ${index + 1}`);
     const saveNote = note.getByRole('button', { name: 'Save notes', exact: true });
     await saveNote.click();
-    await expect.poll(async () => parseWorkout(await readFile(paths[index], 'utf8')).notes)
-      .toBe(`Revised note ${index + 1}`);
+    await expect(async () => {
+      const workout = parseWorkout(await readFile(paths[index], 'utf8'));
+      expect(workout.notes).toBe(`Revised note ${index + 1}`);
+    }).toPass({ timeout: 10_000 });
     await expect(saveNote).toBeDisabled();
   }
   expect((await readdir(folder)).sort()).toEqual([`${date}-2.json`, `${date}.json`]);
@@ -601,6 +603,9 @@ test('logs, charts, and restores a weighted set offline', { tag: '@offline-chart
   await expect(volumeMetric).toHaveValue('comparison');
   const weekly = journal.getByRole('region', { name: 'Weekly volume', exact: true });
   const comparison = weekly.getByRole('group', { name: 'Weekly reps and total weight lifted in lb' });
+  await expect(comparison.locator('.bar-left')).toHaveCount(1);
+  await expect(comparison.locator('.bar-right')).toHaveCount(1);
+  await expect(comparison.getByRole('button', { pressed: true })).toHaveAccessibleName(/5 reps.*675 lb/);
   await expect(comparison.getByRole('button')).toHaveCount(1);
   await expect(comparison.locator('.axis-left .value-axis-title')).toHaveText('Reps');
   await expect(comparison.locator('.axis-right .value-axis-title')).toHaveText('Total weight lifted (lb)');

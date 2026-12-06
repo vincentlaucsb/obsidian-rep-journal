@@ -37,6 +37,6 @@
   "dependencies": {
     "@oddbird/popover-polyfill": "0.7.3",
     "svelte": "5.59.1",
-    "svgplot-wasm": "2.0.0"
+    "svgplot-wasm": "2.2.0"
   }
 }

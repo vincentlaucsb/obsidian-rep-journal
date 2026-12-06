@@ -1,4 +1,4 @@
-import { dateAxis, type BarChartOptions } from 'svgplot-wasm';
+import type { BarChartOptions } from 'svgplot-wasm';
 import type { WeeklyVolume } from '../src/analytics.ts';
 import type { WeightUnit } from '../src/model.ts';
 import type { CreateJournalElement } from './app.ts';
@@ -15,7 +15,7 @@ export function weeklyChartOptions(mode: WeeklyVolumeMetric, weeks: readonly Wee
     return {
       width, height: 250, layout: 'grouped', legend: false,
       axes: {
-        bottom: dateAxis({ label: 'Week starting Monday', ticks }),
+        bottom: { type: 'date', label: 'Week starting Monday', ticks },
         left: { label: 'Reps', tickMode: 'integer', ticks: 5 },
         right: { label: `Total weight lifted (${unit})`, ticks: 5 },
       },

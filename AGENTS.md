@@ -1,5 +1,6 @@
 # Rep Journal
 
+- Keep one active PR branch at a time for this repository, including draft PRs. Check the open PRs before starting a branch. Add related work to the existing PR branch. For separate work, wait until the current PR is merged or closed, then branch from the latest `master`.
 - Push the tested release commit to `master` and verify its public `manifest.json` reports the intended version before pushing the release tag. After publication, verify the release manifest matches the one on `master`.
 - Trace vault operations through both entry points. Obsidian can hide workout JSON from its file index, and the standalone server reads the same journal through Node. Keep record parsing, ordering, and plan matching shared. Keep filesystem access and event subscriptions in the host adapters.
 - When optimizing a save or a picker, measure it through the adapter or HTTP endpoint. Count file-body reads and metadata calls separately. For caches, exercise a second unchanged request and an external edit. For automatic CSV, compare the saved bytes with `toCsv` from a fresh ledger, including a failed or overlapping refresh.

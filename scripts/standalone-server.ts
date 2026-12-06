@@ -11,9 +11,10 @@ import { build, transform } from 'esbuild';
 import { readContextOptions, workoutContext } from '../src/exports.ts';
 import { isWorkoutFilePath, journalFolder, parseJournalSettings, readMeasurementSystem, readRestTimerEnabled } from '../src/journal-paths.ts';
 import { exerciseProgress, workoutStarters } from '../src/journal-workflow.ts';
-import { errorMessage, isId, isRecord, isUnit, localDate, type WeightUnit } from '../src/model.ts';
+import { errorMessage, isDate, isId, isRecord, isUnit, localDate, type WeightUnit } from '../src/model.ts';
 import { DatedPlanRepository, PlanPickerRepository } from '../src/repo/plan-repository.ts';
 import type { RecordRevisions } from '../src/repo/workout-snapshot.ts';
+import { weeklyCardioReport } from '../src/weekly-cardio.ts';
 import { LedgerRecordCache } from '../src/repo/record-cache.ts';
 import { defaultMeasurementSystem, isMeasurementSystem, journalWeightUnit } from '../src/units.ts';
 import { listWorkoutFiles, readImportVault, readJournalFolder, readJournalSettingsBytes, resolveImportVaultRoot, updateJournalSettings } from './import-vault.ts';
@@ -239,6 +240,11 @@ export async function startStandalone(vault: string, port = 4317, unit: WeightUn
       json(response, 200, await readStandaloneRecords(store));
     } else if (url.pathname === '/api/exports') {
       json(response, 200, { automaticCsvError });
+    } else if (url.pathname === '/api/weekly-cardio') {
+      const week = url.searchParams.get('week') ?? undefined;
+      if (week !== undefined && (!isDate(week) || new Date(week).getUTCDay() !== 1)) throw new Error('Choose a week starting on Monday.');
+      const { data } = await store.read();
+      json(response, 200, weeklyCardioReport(data, localDate(), week));
     } else if (url.pathname === '/api/progress') {
       const exerciseId = url.searchParams.get('exercise');
       if (exerciseId !== null && !isId(exerciseId)) throw new Error('Choose an exercise.');

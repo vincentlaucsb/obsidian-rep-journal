@@ -68,6 +68,28 @@ export type ExerciseChoice = Exercise & {
   starter?: boolean;
 };
 
+export type ZoneSeconds = [number | null, number | null, number | null, number | null, number | null];
+
+export interface SetCardio {
+  zoneSeconds?: ZoneSeconds;
+  moderateMinutes?: number;
+  vigorousMinutes?: number;
+}
+
+function nonnegative(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+export function isSetCardio(value: unknown): value is SetCardio {
+  if (!isRecord(value) || Object.keys(value).some(key => !['zoneSeconds', 'moderateMinutes', 'vigorousMinutes'].includes(key))) return false;
+  const { zoneSeconds, moderateMinutes, vigorousMinutes } = value;
+  return (zoneSeconds !== undefined || moderateMinutes !== undefined || vigorousMinutes !== undefined) &&
+    (zoneSeconds === undefined || (Array.isArray(zoneSeconds) && zoneSeconds.length === 5 &&
+      zoneSeconds.every(seconds => seconds === null || nonnegative(seconds)) && zoneSeconds.some(nonnegative))) &&
+    (moderateMinutes === undefined || nonnegative(moderateMinutes)) &&
+    (vigorousMinutes === undefined || nonnegative(vigorousMinutes));
+}
+
 export interface WorkoutSet {
   id: string;
   loggedAt?: string;
@@ -78,6 +100,7 @@ export interface WorkoutSet {
   durationSeconds?: number;
   distance?: SetDistance;
   elevationGain?: SetElevationGain;
+  cardio?: SetCardio;
   warmup: boolean;
 }
 
@@ -255,13 +278,14 @@ function isSet(value: unknown): value is WorkoutSet {
       (isRecord(value.distance) && isDistanceUnit(value.distance.unit) && typeof value.distance.value === 'number' &&
         Number.isFinite(value.distance.value) && value.distance.value > 0)) &&
     (value.elevationGain === undefined || isElevationGain(value.elevationGain)) &&
+    (value.cardio === undefined || isSetCardio(value.cardio)) &&
     (value.reps !== undefined || (isRecord(value.load) && value.load.mode !== 'bodyweight') ||
-      value.durationSeconds !== undefined || value.distance !== undefined || value.elevationGain !== undefined);
+      value.durationSeconds !== undefined || value.distance !== undefined || value.elevationGain !== undefined || value.cardio !== undefined);
 }
 
 function fitsLegacySchema(set: WorkoutSet): boolean {
   return set.reps !== undefined && set.load !== undefined && set.durationSeconds === undefined && set.distance === undefined &&
-    set.elevationGain === undefined;
+    set.elevationGain === undefined && set.cardio === undefined;
 }
 
 export function validateSet(set: WorkoutSet): WorkoutSet {
@@ -427,6 +451,7 @@ export function describeSet(set: WorkoutSet, exercise?: Pick<Exercise, 'weightUn
   if (durationSeconds !== undefined) parts.push(formatDuration(durationSeconds));
   if (distance) parts.push(describeDistance(distance, exercise?.distanceUnit));
   if (elevationGain) parts.push(describeElevationGain(elevationGain, exercise?.elevationUnit));
+  if (set.cardio && !parts.length) parts.push('Cardio measurements');
   return parts.join(' · ');
 }
 

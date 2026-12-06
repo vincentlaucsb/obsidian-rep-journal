@@ -28,6 +28,12 @@ Use **Menu → Plans → Create split** to put workout plans and rest days in a 
 
 Use **Edit set** to correct or delete a set, and **Workout notes** to write or update a note on that day. **Exercises** manages display names, aliases, measurements, grouped tags, and archived exercises. Edit [workout plans](docs/WORKOUT-PLANS.md) in your Markdown editor.
 
+## Weekly summary
+
+Open **Weekly summary** from the Today log to see workout days, sessions and sets for a Monday-to-Sunday week. The donut shows actual recorded time in each heart-rate zone. Its percentages are shares of recorded zone time. The separate intensity total adds moderate minutes and twice vigorous minutes for activities reporting both. Coverage under each total shows how many cardio sessions supplied those measurements.
+
+To add a reading manually, expand **Heart rate & intensity (optional)** when logging a timed or distance-based exercise. Enter zone durations in seconds and intensity measurements in minutes. Leave an unknown field blank. Garmin activity imports can supply the same fields.
+
 ## Progress and export
 
 Open Progress from a workout to expand that session's history and select its strength chart point when available. **Menu → Progress** starts at the latest session. The chart opens on **1Y**, or **Max** if the selected point is older. Use the range controls, select a point, or use **Previous** and **Next** to see the date, value and recorded set. The chart plots the mean of the Epley and Brzycki estimates for eligible sets of 2–10 reps and shades the range between them. Logged singles show the weight lifted. Exercise history lists all recorded sets and keeps their logged units. Trophy badges identify the rep count that earned a record, such as **8-rep PR**. Search by exercise name or alias and filter by grouped tags. **Edit exercise** opens the exercise settings.

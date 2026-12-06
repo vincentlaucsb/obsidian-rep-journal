@@ -113,6 +113,8 @@ test('groups weekly reps and weight with separate scales and shared selection', 
       await tap(input, plot.locator('.bar-left[data-category-index="0"]'));
       await expect(selected).toHaveAttribute('data-week', firstWeek);
       await expect(weekPicker).toHaveValue(firstWeek);
+      await expect(selected).toHaveCSS('fill-opacity', '0.11');
+      await expect(plot.locator('.bar-category-region[data-week="2026-11-23"]')).toHaveCSS('fill', 'rgba(0, 0, 0, 0)');
       await tap(input, plot.locator('.bar-right[data-category-index="11"]'));
       await expect(selected).toHaveAttribute('data-week', lastWeek);
       const gap = plot.getByRole('button', { name: new RegExp(gapWeek) });

@@ -15,6 +15,7 @@ import type { LedgerRepository } from './repository.ts';
 import { splitFolder } from './training-split.ts';
 import { defaultMeasurementSystem, journalWeightUnit, type MeasurementSystem } from './units.ts';
 import { parseWorkoutPlan } from './workout-plan.ts';
+import { weeklyCardioReport } from './weekly-cardio.ts';
 
 type JournalVault = Pick<Vault, 'getMarkdownFiles' | 'getFolderByPath' | 'getFileByPath' | 'cachedRead'> & Partial<Pick<Vault, 'create'>> & {
   adapter: Pick<Vault['adapter'], 'read'> & Partial<Pick<Vault['adapter'], 'exists' | 'list' | 'mkdir' | 'process' | 'stat' | 'write'>>;
@@ -315,6 +316,10 @@ export function createObsidianJournalAdapter(
         void updateAutomaticCsv();
         return saved;
       });
+    },
+    async readWeeklyCardio(week) {
+      const data = await repository.read({ fresh: true });
+      return weeklyCardioReport(data, localDate(), week);
     },
     async readProgress(exerciseId) {
       const system = await measurementSystem();
