@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { prepareLogSet, prepareWorkoutEdit, readLogSetInput } from '../src/journal-workflow.ts';
 import { toJson } from '../src/exports.ts';
 import {
   exerciseFrontmatter, parseWorkout, readExercise, type ExerciseNote, type LedgerData,
@@ -210,4 +211,52 @@ void test('incomplete vault data blocks planning so missing records cannot misdi
   assert.deepEqual(plan.workouts, []);
   assert.deepEqual(plan.exercises, []);
   assert.equal(plan.issues[0].code, 'VAULT_DATA_INVALID');
+});
+
+void test('Garmin cardio survives import, JSON export and retry with exact times and unknown zones', async () => {
+  const exercises = [note('Run')];
+  const cardio = { zoneSeconds: [0, 62.75, null, 15, null], moderateMinutes: 2, vigorousMinutes: 0 };
+  const input = oneWorkout([{ exerciseId, durationSeconds: 120, cardio }], { id: workoutId });
+  const imported = await planWorkoutImport(input, { ...empty, exercises });
+  assert.deepEqual(imported.issues, []);
+  const [workout] = imported.workouts;
+  assert.deepEqual(workout.sets[0].cardio, cardio);
+  const ledger = { ...empty, exercises, workouts: [{ path: 'Workouts/run.json', workout }] };
+  const exported = JSON.parse(toJson(ledger)) as { workouts: unknown };
+  const retry = await planWorkoutImport({ workouts: exported.workouts }, ledger);
+  assert.deepEqual(retry, { issues: [], exercises: [], workouts: [], skippedWorkoutIds: [workout.id] });
+  for (const invalid of [{ zoneSeconds: [5] }, { zoneSeconds: [null, null, -1, null, null] }, { moderateMinutes: -1 }]) {
+    const plan = await planWorkoutImport(oneWorkout([{ exerciseId, cardio: invalid }]), ledger);
+    assert.equal(plan.issues[0]?.code, 'INVALID_CARDIO');
+  }
+});
+
+void test('enriching an anonymous import with zones cannot duplicate a logged activity', async () => {
+  const original = { exerciseName: 'Rowing', durationSeconds: 1200 };
+  const enriched = { ...original, cardio: { zoneSeconds: [100, 500, 600, 0, null] } };
+  for (const [first, next] of [[original, enriched], [enriched, original]]) {
+    const { workouts: [workout] } = await planWorkoutImport(oneWorkout([first]), empty);
+    const existing = { ...empty, workouts: [{ path: 'Workouts/row.json', workout }] };
+    const result = await planWorkoutImport(oneWorkout([next]), existing);
+    assert.deepEqual(result.workouts, []);
+    assert.equal(result.issues[0]?.code, 'POSSIBLE_DUPLICATE_WORKOUT');
+  }
+});
+
+void test('manual cardio logging, replay and edits preserve zero, precision and missing measurements', () => {
+  const exercises = [{ ...note('Run'), measurements: ['time' as const] }];
+  const cardio = { zoneSeconds: [0, 19.125, null, null, 5], moderateMinutes: 0 };
+  const input = readLogSetInput({ date, workoutId: null, setId, exerciseId, values: { time: 60, cardio } }, date);
+  const first = prepareLogSet({ ...empty, exercises }, input, 'lb');
+  assert.ok('set' in first);
+  assert.deepEqual(first.set.cardio, cardio);
+  const workout = parseWorkout(JSON.stringify({ schemaVersion: 2, id: workoutId, date, notes: '',
+    createdAt: date + 'T00:00:00.000Z', sets: [first.set] }));
+  const ledger = { ...empty, exercises, workouts: [{ path: 'Workouts/run.json', workout }] };
+  assert.ok('replay' in prepareLogSet(ledger, input, 'lb'));
+  for (const values of [{ time: 61 }, { time: 61, cardio: null }]) {
+    const edit = prepareWorkoutEdit(ledger, { date, workoutId, change: { kind: 'edit', original: first.set, values } }, date);
+    assert.ok('change' in edit && edit.change.kind === 'edit');
+    assert.deepEqual(edit.change.set.cardio, 'cardio' in values ? undefined : cardio);
+  }
 });

@@ -13,6 +13,7 @@ import { diskFileRevision, type StatDiskFile } from './repo/workout-snapshot.ts'
 import type { LedgerRepository } from './repository.ts';
 import { defaultMeasurementSystem, journalWeightUnit, type MeasurementSystem } from './units.ts';
 import { parseWorkoutPlan } from './workout-plan.ts';
+import { weeklyCardioReport } from './weekly-cardio.ts';
 
 type JournalVault = Pick<Vault, 'getMarkdownFiles' | 'getFolderByPath' | 'getFileByPath' | 'cachedRead'> & {
   adapter: Pick<Vault['adapter'], 'read'>;
@@ -133,6 +134,10 @@ export function createObsidianJournalAdapter(
         void updateAutomaticCsv();
         return saved;
       });
+    },
+    async readWeeklyCardio(week) {
+      const data = await repository.read({ freshWorkouts: true });
+      return weeklyCardioReport(data, localDate(), week);
     },
     async readProgress(exerciseId) {
       const system = await measurementSystem();

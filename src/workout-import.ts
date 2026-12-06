@@ -1,7 +1,7 @@
 import { progressExercises } from './analytics.ts';
 import { starterExercises, suggestExercises } from './catalog.ts';
 import {
-  combineAliases, distanceUnits, isDate, isDistanceUnit, isElevationUnit, isId, isRecord, isTimestamp, isUnit, measurements, nameKey,
+  combineAliases, distanceUnits, isDate, isDistanceUnit, isElevationUnit, isId, isRecord, isSetCardio, isTimestamp, isUnit, measurements, nameKey,
   parseWorkout, SCHEMA_VERSION, setMeasurements,
   type DistanceUnit, type ElevationUnit, type Exercise, type ExerciseChoice, type LedgerData, type Measurement,
   type SetDistance, type SetElevationGain, type SetLoad, type Workout, type WorkoutSet,
@@ -37,7 +37,7 @@ const measurementKeys = Object.keys(measurements) as Measurement[];
 const rootFields = ['schemaVersion', 'exercises', 'workouts'];
 const exerciseFields = ['name', 'id', 'aliases', 'measurements', 'weightUnit', 'distanceUnit', 'elevationUnit'];
 const workoutFields = ['schemaVersion', 'id', 'date', 'createdAt', 'notes', 'sets'];
-const setFields = ['id', 'exerciseId', 'exerciseName', 'reps', 'load', 'durationSeconds', 'distance', 'elevationGain', 'warmup', 'loggedAt'];
+const setFields = ['id', 'exerciseId', 'exerciseName', 'reps', 'load', 'durationSeconds', 'distance', 'elevationGain', 'cardio', 'warmup', 'loggedAt'];
 
 class ExerciseIndex {
   readonly byId = new Map<string, ExerciseChoice>();
@@ -350,15 +350,19 @@ function readSet(
   const load = readLoad(value.load, `${path}.load`, issues);
   const distance = readDistance(value.distance, `${path}.distance`, issues);
   const elevationGain = readElevationGain(value.elevationGain, `${path}.elevationGain`, issues);
+  const cardio = isSetCardio(value.cardio) ? value.cardio : undefined;
+  if (value.cardio !== undefined && !cardio) {
+    issue(issues, 'INVALID_CARDIO', `${path}.cardio`, 'Provide five nullable zone durations in seconds, moderateMinutes, or vigorousMinutes. Recorded values must be finite and nonnegative.');
+  }
   if (issues.length === beforeMeasurements && reps === undefined && durationSeconds === undefined &&
-      !distance && !elevationGain && (!load || load.mode === 'bodyweight')) {
-    issue(issues, 'MISSING_MEASUREMENT', path, 'Provide reps, a measured load, durationSeconds, distance, or elevationGain.');
+      !distance && !elevationGain && !cardio && (!load || load.mode === 'bodyweight')) {
+    issue(issues, 'MISSING_MEASUREMENT', path, 'Provide reps, a measured load, durationSeconds, distance, elevationGain, or cardio.');
   }
   if (value.warmup !== undefined && typeof value.warmup !== 'boolean') {
     issue(issues, 'INVALID_BOOLEAN', `${path}.warmup`, 'Use true or false, or omit warmup.');
   }
   if (exercise && issues.length === errorCount) {
-    return { id, exerciseId: exercise.id, exerciseName: exercise.name, reps, load, durationSeconds, distance, elevationGain,
+    return { id, exerciseId: exercise.id, exerciseName: exercise.name, reps, load, durationSeconds, distance, elevationGain, ...(cardio && { cardio }),
       warmup: value.warmup === true, ...(loggedAt && { loggedAt }) };
   }
 }
@@ -377,7 +381,10 @@ function recordedMeasurements(set: DraftSet): unknown[] {
 }
 
 function setIdentity(set: DraftSet): unknown[] {
-  const identity = [...recordedMeasurements(set), set.warmup];
+  const recorded = recordedMeasurements(set);
+  const cardio = set.cardio;
+  if (cardio) recorded.push(['cardio', cardio.zoneSeconds, cardio.moderateMinutes, cardio.vigorousMinutes]);
+  const identity = [...recorded, set.warmup];
   return set.loggedAt ? [...identity, set.loggedAt] : identity;
 }
 
@@ -386,6 +393,8 @@ function workoutIdentity(workout: Workout): string {
 }
 
 function workoutMeasurements(workout: Workout): string {
+  // Use the measurements present in older imports so adding optional heart-rate data
+  // cannot turn an existing session into a second anonymous workout.
   return JSON.stringify([workout.date, workout.sets.map(recordedMeasurements)]);
 }
 
@@ -433,7 +442,7 @@ async function readWorkout(
     return;
   }
   const fitsLegacy = sets.every((set) => set.reps !== undefined && set.load !== undefined && !set.durationSeconds &&
-    !set.distance && !set.elevationGain);
+    !set.distance && !set.elevationGain && !set.cardio);
   return parseWorkout(JSON.stringify({ schemaVersion: fitsLegacy ? 1 : SCHEMA_VERSION, id: workoutId, date, createdAt, notes, sets }));
 }
 
@@ -522,9 +531,10 @@ export async function planWorkoutImport(input: unknown, data: LedgerData): Promi
     const possibleDuplicate = isRecord(value) && value.id === undefined ? byMeasurements.get(workoutMeasurements(workout)) : undefined;
     if (possibleDuplicate) {
       issue(plan.issues, 'POSSIBLE_DUPLICATE_WORKOUT', `${path}.id`,
-        `The date and ordered set measurements match existing workout ${possibleDuplicate}. Remove this entry if it is already logged, or provide a distinct unused workout ID for a separate session.`);
+        `The date and ordered set measurements match existing workout ${possibleDuplicate}. Edit the existing set to add missing measurements, or provide a distinct unused workout ID for a separate session.`);
       continue;
     }
+    if (workout.sets.length) byMeasurements.set(workoutMeasurements(workout), workout.id);
     plan.workouts.push(workout);
   }
   if (plan.issues.length) return { ...plan, workouts: [], skippedWorkoutIds: [] };

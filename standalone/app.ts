@@ -16,6 +16,8 @@ import { createExportScreen } from './export-screen.ts';
 import { lucideIcon } from './icons.js';
 import { plannedExercise, PlanUses, type PlanUse } from './plan-uses.ts';
 import { mountStrengthChart } from './strength-chart.js';
+import { weeklyCardioReport, type WeeklyCardioReport } from '../src/weekly-cardio.ts';
+import { createWeeklySummary, type DrawWeeklyCardio } from './weekly-cardio.ts';
 import { mountWeeklyVolumeChart, type WeeklyVolumeMetric } from './weekly-volume-chart.ts';
 import { convertDistance, convertWeight, displayUnits, entryUnits, isMeasurementSystem, journalWeightUnit, type MeasurementSystem, type MeasurementUnits } from '../src/units.ts';
 
@@ -34,6 +36,8 @@ export interface JournalAdapter {
   saveExercise(input: ExerciseEditInput, unit: WeightUnit): Promise<ExerciseNote>;
   addStarter(id: string): Promise<ExerciseNote>;
   readProgress(exerciseId: string | null): Promise<ReturnType<typeof exerciseProgress>>;
+  readWeeklyCardio(week?: string): Promise<WeeklyCardioReport>;
+  drawWeeklyCardio?: DrawWeeklyCardio;
   drawStrengthChart?(host: HTMLElement, options: LineChartOptions): Promise<SVGSVGElement>;
   drawWeeklyVolumeChart?(host: HTMLElement, options: BarChartOptions): Promise<SVGSVGElement>;
   saveExport(format: ExportFormat): Promise<string>;
@@ -58,7 +62,7 @@ export interface MountedJournal {
 
 export type CreateJournalElement = <Tag extends keyof HTMLElementTagNameMap>(tag: Tag) => HTMLElementTagNameMap[Tag];
 
-type Screen = 'log' | 'calendar' | 'plans' | 'plan' | 'entry' | 'edit-set' | 'exercises' | 'edit-exercise' | 'progress' | 'export' | 'settings';
+type Screen = 'log' | 'calendar' | 'plans' | 'plan' | 'entry' | 'edit-set' | 'exercises' | 'edit-exercise' | 'weekly' | 'progress' | 'export' | 'settings';
 type EditorOrigin = 'exercises' | 'progress' | 'entry';
 type JournalData = Awaited<ReturnType<JournalAdapter['loadJournal']>>;
 type ProgressReport = Awaited<ReturnType<JournalAdapter['readProgress']>>;
@@ -115,7 +119,7 @@ function findLast<T>(values: readonly T[], matches: (value: T) => boolean): T | 
   }
 }
 
-function inputFor(form: HTMLFormElement, measurement: Measurement): HTMLInputElement {
+function inputFor(form: HTMLFormElement, measurement: string): HTMLInputElement {
   const control = form.querySelector<HTMLInputElement>(`input[name="${measurement}"]`);
   if (!control) throw new Error(`Missing measurement field: ${measurement}`);
   return control;
@@ -133,6 +137,9 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
   let updateExerciseList: (() => void) | undefined;
   let updateCalendarWorkouts: (() => void) | undefined;
   let progressVersion = 0;
+  let weeklyVersion = 0;
+  let weekly: { week?: string; report?: WeeklyCardioReport; error?: string; loading?: boolean } = {};
+  let disposeWeeklySummary: (() => void) | undefined;
   let planPickerVersion = 0;
   let disposeStrengthChart: (() => void) | undefined;
   let disposeWeeklyVolumeChart: (() => void) | undefined;
@@ -150,6 +157,8 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
   };
   const journalData = () => required(state.journal);
   const drawStrengthChart = adapter.drawStrengthChart?.bind(adapter);
+  const drawWeeklyCardio = adapter.drawWeeklyCardio?.bind(adapter);
+  const weeklySummary = createWeeklySummary(createElement);
   const drawWeeklyVolumeChart = adapter.drawWeeklyVolumeChart?.bind(adapter);
   const weeklyVolumeMetrics = new Map<string, WeeklyVolumeMetric>();
   const selectedWeeks = new Map<string, string>();
@@ -207,6 +216,7 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
   }, lucideIcon(document, 'menu'));
   const menuActions: Array<[Screen[], string, Action]> = [
     [['plans', 'plan'], 'Plans', openPlans],
+    [['weekly'], 'Weekly summary', () => openWeekly()],
     [['progress'], 'Progress', () => openProgress(progress.exerciseId, null)],
     [['export'], 'Export', () => view('export')],
   ];
@@ -293,6 +303,7 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
   }
 
   function view(screen: Screen) {
+    if (state.screen === 'weekly' && screen !== 'weekly') weeklyVersion++;
     if (state.screen !== screen) overflow.hidePopover?.();
     state.screen = screen;
     render();
@@ -344,6 +355,8 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
   }
 
   function disposeScreen() {
+    disposeWeeklySummary?.();
+    disposeWeeklySummary = undefined;
     disposeExportScreen?.();
     disposeExportScreen = undefined;
     disposeEntryNotes?.();
@@ -387,6 +400,7 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
     if (state.screen === 'settings') app.append(renderSettings());
     if (state.screen === 'exercises') app.append(renderExercises());
     if (state.screen === 'edit-exercise') app.append(renderExerciseEditor());
+    if (state.screen === 'weekly') renderWeekly();
     if (state.screen === 'progress') {
       const page = renderProgress();
       app.append(page);
@@ -406,6 +420,41 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
     if (state.screen === 'export') {
       const back = button('Back to workout', () => view('log'), { className: 'text-button' });
       disposeExportScreen = exportScreen.mount(app, journalData().today, back);
+    }
+  }
+
+  async function openWeekly(week?: string, focusWeek = false) {
+    const version = ++weeklyVersion;
+    weekly = { week, loading: true, report: state.screen === 'weekly' ? weekly.report : undefined };
+    view('weekly');
+    if (focusWeek) app.querySelector('select')?.focus();
+    try {
+      const report = await adapter.readWeeklyCardio(week);
+      if (!mounted || version !== weeklyVersion) return;
+      weekly = { week, report };
+    } catch (error) {
+      if (!mounted || version !== weeklyVersion) return;
+      weekly = { week, error: message(error) };
+    }
+    render();
+    if (focusWeek) app.querySelector('select')?.focus();
+  }
+
+  function renderWeekly() {
+    const page = el('section', { class: 'page weekly-cardio-page' },
+      button('← Today', goToday, { className: 'text-button' }), el('h1', {}, 'Weekly summary'));
+    app.append(page);
+    if (weekly.error) {
+      page.append(el('p', { role: 'alert', class: 'warning' }, weekly.error),
+        button('Try again', () => openWeekly(weekly.week)));
+    } else if (weekly.loading) {
+      // Keep the week picker available during selection changes.
+      if (weekly.report && weekly.week) disposeWeeklySummary = weeklySummary.mount(page, weekly.report, (week) => {
+        void openWeekly(week, true);
+      }, undefined, weekly.week);
+      else page.append(el('p', { role: 'status' }, 'Loading weekly summary…'));
+    } else if (weekly.report) {
+      disposeWeeklySummary = weeklySummary.mount(page, weekly.report, (week) => { void openWeekly(week, true); }, drawWeeklyCardio);
     }
   }
 
@@ -523,6 +572,8 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
     panel.append(log);
     panel.append(renderWorkoutNotes(session, day));
     if (plans.length === 1) panel.append(renderBanner(plans[0]));
+    if (isToday) panel.append(weeklySummary.snapshot(weeklyCardioReport(journalData(), today),
+      button('Weekly summary', () => navigate(() => openWeekly()), { className: 'text-button' })));
     return panel;
   }
 
@@ -697,6 +748,20 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
         fields.append(field);
       }
     }
+    if (measurements.includes('time') || measurements.includes('distance') || values.cardio) {
+      const cardio = values.cardio;
+      const details = el('details', {}, el('summary', {}, 'Heart rate & intensity (optional)'));
+      function addCardioField(name: string, label: string, value?: number | null) {
+        const input = el('input', { name, type: 'number', min: 0, step: 'any', inputmode: 'decimal' });
+        input.addEventListener('invalid', () => { details.open = true; });
+        if (value != null) input.value = String(value);
+        details.append(el('label', {}, label, input));
+      }
+      for (let i = 0; i < 5; i++) addCardioField('zone' + i, `Zone ${i + 1} (seconds)`, cardio?.zoneSeconds?.[i]);
+      addCardioField('moderateMinutes', 'Moderate minutes', cardio?.moderateMinutes);
+      addCardioField('vigorousMinutes', 'Vigorous minutes', cardio?.vigorousMinutes);
+      fields.append(details);
+    }
     return fields;
   }
 
@@ -709,6 +774,21 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
         if (editing) values.elevationGain = null;
       } else values[kind] = input.valueAsNumber;
     }
+    if (form.elements.namedItem('zone0')) {
+      const cardio: NonNullable<WorkoutSet['cardio']> = {};
+      const zoneSeconds: NonNullable<typeof cardio.zoneSeconds> = [null, null, null, null, null];
+      for (let i = 0; i < zoneSeconds.length; i++) {
+        const field = inputFor(form, 'zone' + i);
+        if (field.value) zoneSeconds[i] = field.valueAsNumber;
+      }
+      if (zoneSeconds.some(seconds => seconds !== null)) cardio.zoneSeconds = zoneSeconds;
+      for (const key of ['moderateMinutes', 'vigorousMinutes'] as const) {
+        const field = inputFor(form, key);
+        if (field.value) cardio[key] = field.valueAsNumber;
+      }
+      if (Object.keys(cardio).length) values.cardio = cardio;
+      else if (editing) values.cardio = null;
+    }
     return values;
   }
 
@@ -717,7 +797,7 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
     const weight = set.load?.mode && set.load.mode !== 'bodyweight' ? set.load : undefined;
     const exercise = journalData().exercises.find(({ id }) => id === set.exerciseId);
     const values = { weight: weight?.value, reps: set.reps, time: set.durationSeconds, distance: set.distance?.value,
-      elevationGain: set.elevationGain?.value };
+      elevationGain: set.elevationGain?.value, cardio: set.cardio };
     const measurementKeys = setMeasurements(set);
     if (!set.elevationGain && exercise?.measurements.includes('elevationGain')) measurementKeys.push('elevationGain');
     const elevationUnit = set.elevationGain?.unit ?? entryUnits(journalData().unit, journalData().measurementSystem, exercise).elevationUnit;
@@ -1437,6 +1517,7 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
   async function reload(force = false, background = false) {
     if (!mounted || state.saving || (!force && editing())) return;
     const version = ++refreshVersion;
+    const weeklyRequest = weeklyVersion;
     try {
       const journal = await adapter.loadJournal();
       if (!mounted) return;
@@ -1485,6 +1566,13 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
       }
       if (version === refreshVersion) {
         if (state.screen === 'progress') await openProgress();
+        else if (state.screen === 'weekly') {
+          if (weeklyRequest === weeklyVersion) {
+            weeklyVersion++;
+            weekly = { week: weekly.week, report: weeklyCardioReport(journal, journal.today, weekly.week) };
+            render();
+          }
+        }
         else if (background && updateExerciseList) updateExerciseList();
         else if (background && calendarChanged) updateCalendarWorkouts?.();
         else if (!background || state.screen !== 'calendar') render();
@@ -1515,7 +1603,7 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
     await ready;
     if (!mounted) return;
     const loaded = new Set(state.journal?.workouts.map(({ path }) => path));
-    if (paths.some((path) => !loaded.has(path))) {
+    if (paths.length && (state.screen === 'weekly' || paths.some((path) => !loaded.has(path)))) {
       vaultNotesRefreshPending = true;
       await flushVaultNotesRefresh();
     }
