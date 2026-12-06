@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { WorkoutNoteDrafts } from '../standalone/drafts.ts';
+import { WorkoutDays, setsOnDay } from '../standalone/workout-days.ts';
 import { exerciseHistory, estimatedMax, progressExercises, strengthTrend } from '../src/analytics.ts';
 import { matchesExerciseName, matchesTags, starterExercises } from '../src/catalog.ts';
 import { toCsv, toJson, workoutContext, type ContextOptions } from '../src/exports.ts';
-import { automaticWorkout, latestWorkout } from '../src/journal-workflow.ts';
+import { automaticWorkout, latestWorkout, readLogSetInput } from '../src/journal-workflow.ts';
 import {
-  changeWorkout, createWorkout, describeSet, exerciseFrontmatter, isDate, makeId, parseDuration, parseWorkout,
+  changeWorkout, createWorkout, describeSet, exerciseFrontmatter, isDate, makeDaySetId, makeId, parseDuration, parseWorkout,
   readExercise, SCHEMA_VERSION, setMeasurements, tagKey,
   type ExerciseNote, type LedgerData, type Workout, type WorkoutSet,
 } from '../src/model.ts';
@@ -16,6 +17,30 @@ const exercise: ExerciseNote = {
   unit: 'lb', archived: false, path: 'Rep Journal/Exercises/Bench.md',
   measurements: ['weight', 'reps'], distanceUnit: 'm', tags: [{ group: 'muscles', name: 'Chest' }],
 };
+
+void test('rejects a daily save retried against a different date', () => {
+  const date = '2026-12-04';
+  const input = { dayLog: true, date, selectedDate: true, workoutId: null, setId: makeDaySetId(date), exerciseId: exercise.id, values: { reps: 5 } };
+  assert.equal(readLogSetInput(input, '2026-12-05').setId, input.setId);
+  assert.throws(() => readLogSetInput({ ...input, date: '2026-12-05' }, '2026-12-05'), /does not belong to the selected date/);
+});
+
+void test('a date interleaves timed sets across source files and keeps their owners after edits', () => {
+  const date = '2026-12-04';
+  const first = createWorkout(date);
+  const second = createWorkout(date);
+  first.sets = [set({ loggedAt: date + 'T08:00:00.000Z' }), set({ loggedAt: date + 'T15:00:00.000Z' })];
+  second.sets = [set({ loggedAt: date + 'T13:00:00.000Z' }), set({})];
+  const days = new WorkoutDays([{ path: 'first.json', workout: first }, { path: 'second.json', workout: second }]);
+  assert.deepEqual(setsOnDay(days.on(date)).map(({ workout, set }) => [workout.id, set.id]), [
+    [first.id, first.sets[0].id], [second.id, second.sets[0].id], [second.id, second.sets[1].id], [first.id, first.sets[1].id],
+  ]);
+  days.update({ path: 'second.json', workout: { ...second, sets: [] } });
+  assert.equal(days.previous('2026-12-05', exercise.id), date);
+  days.update({ path: 'first.json', workout: { ...first, sets: [] } });
+  assert.equal(days.previous('2026-12-05', exercise.id), undefined);
+  assert.equal(days.next('2026-12-03'), date);
+});
 
 function set(overrides: Partial<WorkoutSet> = {}): WorkoutSet {
   return {
@@ -187,7 +212,7 @@ void test('1RM uses one best eligible set per session and converts to the select
   assert.ok(Math.abs((estimatedMax(single, 'kg') ?? 0) - 90.718474) < 0.000001);
   const five = set({ reps: 5, load: { mode: 'weight', value: 200, unit: 'lb' } });
   const excluded = [
-    set({ reps: 11 }),
+    set({ reps: 0 }), set({ reps: 2.5 }), set({ reps: 11 }),
     set({ load: { mode: 'assistance', value: 30, unit: 'lb' } }),
     set({ load: { mode: 'added', value: 45, unit: 'lb' } }), set({ load: { mode: 'bodyweight' } }),
   ];
@@ -202,9 +227,34 @@ void test('1RM uses one best eligible set per session and converts to the select
   const points = strengthTrend(history, 'lb');
   assert.equal(points.length, 2);
   assert.equal(points[0].set.id, five.id);
-  assert.ok(Math.abs(points[0].value - 233.33333) < 0.00001);
+  const epley = 200 * (1 + 5 / 30);
+  const brzycki = 200 * 36 / (37 - 5);
+  assert.deepEqual(points[0].formulas, { epley, brzycki });
+  assert.equal(points[0].value, (epley + brzycki) / 2);
   assert.equal(points[1].set.id, heavier.id);
   assert.ok(Math.abs(points[1].value - 186.66667) < 0.00001);
+});
+
+void test('strength trend compares unrounded means and keeps formulas from the winning set', () => {
+  const six = set({ reps: 6, load: { mode: 'weight', value: 100, unit: 'kg' } });
+  const two = set({ reps: 2, load: { mode: 'weight', value: 112.69, unit: 'kg' } });
+  const single = set({ reps: 1, load: { mode: 'weight', value: 117.5, unit: 'kg' } });
+  const history = exerciseHistory([
+    workout('2026-10-02', [single]),
+    workout('2026-10-01', [two, six]),
+  ], exercise.id);
+  const [estimate, lifted] = strengthTrend(history, 'kg');
+  const epley = 100 * (1 + 6 / 30);
+  const brzycki = 100 * 36 / (37 - 6);
+  assert.ok(112.69 * (1 + 2 / 30) > epley);
+  assert.ok(112.69 * 36 / (37 - 2) < brzycki);
+  assert.equal(estimatedMax(two, 'kg')?.toFixed(1), estimate.value.toFixed(1));
+  assert.ok((estimatedMax(two, 'kg') ?? 0) < estimate.value);
+  assert.equal(estimate.set, six);
+  assert.deepEqual(estimate.formulas, { epley, brzycki });
+  assert.equal(estimate.value, (epley + brzycki) / 2);
+  assert.equal(lifted.value, 117.5);
+  assert.equal(lifted.formulas, undefined);
 });
 
 void test('CSV has one ordered set per row and protects spreadsheet formulas; JSON preserves exact records', () => {

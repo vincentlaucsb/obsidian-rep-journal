@@ -3,7 +3,7 @@ import type { exerciseProgress } from '../src/journal-workflow.ts';
 import type { WeightUnit } from '../src/model.ts';
 import type { CreateJournalElement } from './app.js';
 
-type StrengthChartRange = '1W' | '1M' | '3M' | '6M' | '1Y' | 'Max';
+export type StrengthChartRange = '1W' | '1M' | '3M' | '6M' | '1Y' | 'Max';
 type TrendPoint = ReturnType<typeof exerciseProgress>['trend'][number];
 
 const dayMs = 86400000;
@@ -56,6 +56,22 @@ export function strengthChartAxis(start: number, end: number, width: number): {
   };
 }
 
+export function strengthChartOptions(
+  visible: readonly Pick<TrendPoint, 'date' | 'value' | 'formulas'>[], start: number, end: number,
+  unit: WeightUnit, chartWidth: number,
+): LineChartOptions {
+  return {
+    data: visible.map(({ date, value }) => [(Date.parse(date) - start) / dayMs, value]),
+    bands: [{
+      label: 'Epley–Brzycki range',
+      ranges: visible.map(({ formulas, value }) => formulas ?
+        [Math.min(formulas.epley, formulas.brzycki), Math.max(formulas.epley, formulas.brzycki)] : [value, value]),
+      dashedEdges: true,
+    }],
+    width: chartWidth, height: 240, yLabel: unit, legend: false, ...strengthChartAxis(start, end, chartWidth),
+  };
+}
+
 export function mountStrengthChart(
   section: HTMLElement, points: readonly TrendPoint[], unit: WeightUnit, today: string,
   drawChart: (host: HTMLElement, options: LineChartOptions) => Promise<SVGSVGElement>,
@@ -97,7 +113,9 @@ export function mountStrengthChart(
   detail.setAttribute('aria-live', 'polite');
   detail.setAttribute('aria-atomic', 'true');
   controls.append(previous, next, detail);
-  section.append(rangePicker, plot, status, controls);
+  const method = create('p', 'Each session shows its highest value. Sets of 2–10 reps use the mean of the Epley and Brzycki estimates, and the shaded band shows their disagreement. Your actual max can fall outside it. Singles show the weight lifted.');
+  method.className = 'secondary';
+  section.append(rangePicker, plot, status, controls, method);
 
   let range: StrengthChartRange | undefined;
   let visible: readonly TrendPoint[] = [];
@@ -117,10 +135,15 @@ export function mountStrengthChart(
     markers[selected]?.classList.add('is-selected');
     const point = visible[selected];
     const session = point.number ? ` · Session ${point.number}` : '';
+    const label = point.formulas ? 'Estimated 1RM' : 'Lifted';
     detail.replaceChildren(
-      create('strong', `Estimated 1RM ${point.value.toFixed(1)} ${unit}`), ` · ${point.date}${session}`,
+      create('strong', `${label} ${point.value.toFixed(1)} ${unit}`), ` · ${point.date}${session}`,
       create('br'), `Logged set · ${point.set}`,
     );
+    if (point.formulas) {
+      const { epley, brzycki } = point.formulas;
+      detail.append(create('br'), `Epley ${epley.toFixed(1)} ${unit} · Brzycki ${brzycki.toFixed(1)} ${unit}`);
+    }
     previous.disabled = selected === 0;
     next.disabled = selected === visible.length - 1;
   }
@@ -166,16 +189,7 @@ export function mountStrengthChart(
     const staging = create('div');
     try {
       const chartWidth = Math.max(260, width);
-      const options: LineChartOptions = {
-        data: visible.map(({ date, value }) => [(Date.parse(date) - start) / dayMs, value]),
-        width: chartWidth, height: 240, yLabel: unit, ...strengthChartAxis(start, end, chartWidth),
-      };
-      let svg = await drawChart(staging, options);
-      const ticks = Array.from(svg.querySelectorAll('.y-tick'), tick => tick.textContent);
-      if (new Set(ticks).size < ticks.length) {
-        // svgplot 1.1.0 rounds some neighboring fractional tick labels to the same value.
-        svg = await drawChart(staging, { ...options, yTickMode: 'integer' });
-      }
+      const svg = await drawChart(staging, strengthChartOptions(visible, start, end, unit, chartWidth));
       if (!mounted || version !== pending || !section.isConnected) return;
       // Replace svgplot's embedded stylesheet while the SVG is detached, before the host's CSP applies.
       svg.querySelectorAll('style').forEach(style => style.remove());

@@ -2,8 +2,8 @@ import { exactRepRecordIds, exactRepRecords, exerciseHistory, progressExercises,
 import { matchesExerciseName, pickerTags, starterExercises } from './catalog.ts';
 import { journalFolder } from './journal-paths.ts';
 import {
-  combineAliases, compareWorkouts, describeSet, exerciseFrontmatter, isDate, isDistanceUnit, isElevationUnit, isId, isRecord, isUnit,
-  isSetCardio, measurements, parseDuration, readExercise, setMeasurements,
+  changeWorkout, combineAliases, compareWorkouts, createWorkout, daySetIdMatches, describeSet, exerciseFrontmatter, isDate, isDistanceUnit, isElevationUnit, isId, isRecord, isUnit,
+  isSetCardio, isTimestamp, localDate, measurements, parseDuration, readExercise, setMeasurements,
   tagGroups, validateSet, type DistanceUnit, type ElevationUnit, type Exercise, type ExerciseChoice, type ExerciseNote, type ExerciseTag,
   type LedgerData, type Measurement, type WeightUnit, type Workout, type WorkoutChange, type WorkoutFile, type WorkoutSet,
 } from './model.ts';
@@ -30,9 +30,11 @@ export interface LogSetInput {
   date: string;
   selectedDate?: boolean;
   workoutId: string | null;
+  dayLog?: boolean;
   automaticSession?: boolean;
   exerciseId: string;
   setId: string;
+  loggedAt?: string;
   values: SetInputs;
   units?: Required<MeasurementUnits>;
 }
@@ -90,6 +92,7 @@ export function exerciseProgress(data: LedgerData, exerciseId: string | null, jo
       });
       return {
         ...session, sets: sets.map((set) => describeSet(set, units)), estimatedMax: estimatedMax?.value,
+        ...(estimatedMax && sets[estimatedMax.setIndex].reps === 1 ? { recordedSingle: true } : {}),
         ...(recordsByIndex.length ? {
           personalRecordIndices,
           personalRecordReps: Object.fromEntries(recordsByIndex),
@@ -164,17 +167,26 @@ function measurementValue(values: Record<string, unknown>, measurement: Measurem
 
 export function readLogSetInput(input: unknown, today: string) {
   if (!isRecord(input) || !isId(input.exerciseId) || !(input.workoutId === null || isId(input.workoutId))) {
-    throw new Error('Choose an exercise and a workout session.');
+    throw new Error('Choose an exercise and a workout date.');
   }
   const date = validateWorkoutDate(input.date, today, input.selectedDate);
   if (input.automaticSession !== undefined && typeof input.automaticSession !== 'boolean') {
     throw new Error('Choose a workout session.');
   }
+  if (input.dayLog !== undefined && (typeof input.dayLog !== 'boolean' ||
+      (input.dayLog && (input.workoutId !== null || input.automaticSession === true)))) {
+    throw new Error('Choose a workout date.');
+  }
   if (!isId(input.setId) || !isRecord(input.values)) throw new Error('Missing set ID or measurements.');
+  if (input.dayLog && !daySetIdMatches(input.setId, date)) throw new Error('This set ID does not belong to the selected date. Reopen the entry and try again.');
+  const loggedAt = input.loggedAt;
+  if (loggedAt !== undefined && (!isTimestamp(loggedAt) || localDate(new Date(loggedAt)) !== date)) {
+    throw new Error('The set timestamp must match the workout date.');
+  }
   const units = input.units === undefined ? undefined : readEntryUnits(input.units);
   return {
-    date, exerciseId: input.exerciseId, workoutId: input.workoutId, setId: input.setId, values: input.values, units,
-    isToday: date === today, automaticSession: date === today && input.automaticSession === true,
+    date, exerciseId: input.exerciseId, workoutId: input.workoutId, setId: input.setId, values: input.values, units, loggedAt,
+    isToday: date === today, automaticSession: date === today && input.automaticSession === true, dayLog: input.dayLog === true,
   };
 }
 
@@ -201,8 +213,7 @@ function readEntryUnits(units: unknown): Required<MeasurementUnits> {
   return { weightUnit: units.weightUnit, distanceUnit: units.distanceUnit, elevationUnit: units.elevationUnit };
 }
 
-export function prepareLogSet(data: LedgerData, input: ReturnType<typeof readLogSetInput>, unit: WeightUnit, system?: MeasurementSystem, now = new Date()):
-  { replay: WorkoutFile } | { original?: WorkoutFile; set: WorkoutSet } {
+export function prepareDaySet(data: Pick<LedgerData, 'exercises' | 'issues'>, input: ReturnType<typeof readLogSetInput>, unit: WeightUnit, system?: MeasurementSystem, now = new Date()): WorkoutSet {
   if (data.issues.length) throw new Error(data.issues[0]);
   const exercise = data.exercises.find(({ id, archived }) => id === input.exerciseId && !archived);
   if (!exercise) throw new Error('That exercise is no longer available. Refresh and try again.');
@@ -228,14 +239,33 @@ export function prepareLogSet(data: LedgerData, input: ReturnType<typeof readLog
     set.cardio = input.values.cardio;
   }
   validateSet(set);
+  if (input.isToday) set.loggedAt = input.loggedAt ?? now.toISOString();
+  return set;
+}
 
+function checkSetReplay(existing: WorkoutSet, set: WorkoutSet): void {
+  if (JSON.stringify({ ...existing, loggedAt: undefined }) !== JSON.stringify({ ...set, loggedAt: undefined })) {
+    throw new Error('This set ID is already in use. Reopen the entry and try again.');
+  }
+}
+
+export function appendDaySet(date: string, set: WorkoutSet, current = createWorkout(date)): Workout {
+  if (current.date !== date) throw new Error('The day log file belongs to a different date.');
+  const existing = current.sets.find(({ id }) => id === set.id);
+  if (!existing) return changeWorkout(current, { kind: 'add', set });
+  checkSetReplay(existing, set);
+  return current;
+}
+
+export function prepareLogSet(data: LedgerData, input: ReturnType<typeof readLogSetInput>, unit: WeightUnit, system?: MeasurementSystem, now = new Date()):
+  { replay: WorkoutFile } | { original?: WorkoutFile; set: WorkoutSet } {
+  const set = prepareDaySet(data, input, unit, system, now);
   const replay = data.workouts.find(({ workout }) => workout.sets.some(({ id }) => id === set.id));
   if (replay) {
-    const existing = replay.workout.sets.find(({ id }) => id === set.id);
-    if (replay.workout.date !== input.date || (!input.automaticSession && input.workoutId !== null && replay.workout.id !== input.workoutId) ||
-      JSON.stringify({ ...existing, loggedAt: undefined }) !== JSON.stringify(set)) {
+    if (replay.workout.date !== input.date || (!input.automaticSession && input.workoutId !== null && replay.workout.id !== input.workoutId)) {
       throw new Error('This set ID is already in use. Reopen the entry and try again.');
     }
+    checkSetReplay(replay.workout.sets.find(({ id }) => id === set.id)!, set);
     return { replay };
   }
   const workoutId = input.automaticSession
@@ -243,7 +273,6 @@ export function prepareLogSet(data: LedgerData, input: ReturnType<typeof readLog
     : input.workoutId;
   const original = data.workouts.find(({ workout }) => workout.date === input.date && workout.id === workoutId);
   if (workoutId != null && !original) throw new Error('The session is no longer available on that date. Refresh and try again.');
-  if (input.isToday) set.loggedAt = now.toISOString();
   return { original, set };
 }
 

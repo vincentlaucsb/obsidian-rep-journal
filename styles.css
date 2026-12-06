@@ -4,6 +4,9 @@ body.rep-journal-standalone-page { color-scheme: light dark; margin: 0; }
 .rep-journal-modern-view > .view-content.rep-journal-modern-content { padding: 0; }
 .rep-journal-modern.rep-journal-standalone { min-height: 100dvh; }
 
+/* Obsidian reserves space for its hidden view header on phones. */
+.is-phone .rep-journal-modern-view { --view-top-spacing: 0px; }
+
 .is-phone.is-floating-nav .rep-journal-modern-view .rep-journal-modern {
   --journal-bottom-inset: max(env(safe-area-inset-bottom), calc(
     var(--view-bottom-spacing, 0px) + max(0px, calc(var(--navbar-bottom-offset, 0px) - 2px))
@@ -109,7 +112,7 @@ body.rep-journal-standalone-page { color-scheme: light dark; margin: 0; }
   padding-left: max(var(--content-padding), env(safe-area-inset-left));
   padding-right: max(var(--content-padding), env(safe-area-inset-right));
 }
-.rep-journal-modern .masthead-content { display: flex; justify-content: space-between; align-items: center; gap: .5rem; padding-block: max(.48rem, env(safe-area-inset-top)) .48rem; }
+.rep-journal-modern .masthead-content { display: flex; justify-content: space-between; align-items: center; gap: .5rem; padding-block: max(.48rem, var(--safe-area-inset-top, env(safe-area-inset-top))) .48rem; }
 .rep-journal-modern button.wordmark {
   min-width: 0;
   height: auto;
@@ -169,7 +172,8 @@ body.rep-journal-standalone-page { color-scheme: light dark; margin: 0; }
 .rep-journal-modern .session-title { display: grid; gap: .18rem; }
 .rep-journal-modern .arrow { width: 2.75rem; padding-inline: 0; font-size: 1.2rem; }
 .rep-journal-modern .log-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: .5rem; }
-.rep-journal-modern .log-actions select { min-width: 0; margin-right: auto; }
+.rep-journal-modern .rest-timer { font-variant-numeric: tabular-nums; }
+.rep-journal-modern .log-actions .rest-timer { margin-inline-end: auto; }
 .rep-journal-modern .log-groups { display: grid; gap: .72rem; }
 .rep-journal-modern .exercise-card, .rep-journal-modern .session-notes { border: 1px solid var(--border); background: var(--surface); border-radius: var(--radius-l, 1rem); padding: .8rem .95rem; box-shadow: var(--shadow); }
 .rep-journal-modern .exercise-card-header { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
@@ -228,8 +232,7 @@ body.rep-journal-standalone-page { color-scheme: light dark; margin: 0; }
 .rep-journal-modern .markers i { width: .31rem; height: .31rem; border-radius: 50%; background: var(--accent); }
 .rep-journal-modern .calendar-day[aria-current='date'] .markers i { background: currentColor; }
 .rep-journal-modern .legend { display: flex; align-items: center; gap: .45rem; }
-.rep-journal-modern .calendar-sessions, .rep-journal-modern .plan-list { display: grid; gap: .45rem; }
-.rep-journal-modern .calendar-sessions button { height: auto; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.rep-journal-modern .plan-list { display: grid; gap: .45rem; }
 .rep-journal-modern .plan-list { grid-template-columns: minmax(0, 1fr); }
 .rep-journal-modern button.plan-option {
   display: grid;
@@ -375,6 +378,7 @@ body.rep-journal-standalone-page { color-scheme: light dark; margin: 0; }
 .rep-journal-modern :is(.strength-chart-plot, .weekly-volume-plot) text { fill: var(--text); font-family: Arial, sans-serif; }
 .rep-journal-modern :is(.strength-chart-plot, .weekly-volume-plot) :is(.axis-line, .tick-line) { stroke: var(--muted); }
 .rep-journal-modern :is(.strength-chart-plot, .weekly-volume-plot) .grid-line { stroke: var(--border); }
+.rep-journal-modern .strength-chart-plot .line-band { --svgplot-color: var(--accent); }
 .rep-journal-modern .strength-chart-plot .line-series { fill: none; stroke: var(--accent); }
 .rep-journal-modern .strength-chart-plot .line-marker { fill: var(--accent); cursor: pointer; }
 .rep-journal-modern .strength-chart-plot .line-marker.is-selected { stroke: var(--accent); stroke-width: 2; }

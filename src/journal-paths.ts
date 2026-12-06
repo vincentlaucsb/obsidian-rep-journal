@@ -7,7 +7,7 @@ export const journalSettingsFile = '.rep-journal.json';
 
 export function isWorkoutFilePath(path: string, root: string): boolean {
   const folder = `${root}/Workouts/`;
-  return path.startsWith(folder) && /^(?:\d{4}\/)?[^/]+\.json$/.test(path.slice(folder.length));
+  return path.startsWith(folder) && /^(?:\d{4}\/)?[^/\\]+\.json$/.test(path.slice(folder.length));
 }
 
 const windowsDevice = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i;
@@ -43,6 +43,10 @@ export function readMeasurementSystem(settings: Record<string, unknown>, fallbac
   return isMeasurementSystem(value) ? value : fallback;
 }
 
+export function readRestTimerEnabled(settings: Record<string, unknown>): boolean {
+  return settings.restTimerEnabled !== false;
+}
+
 export function exerciseFilename(exercise: Pick<Exercise, 'name'>, number = 1): string {
   const name = exercise.name.replace(/[<>:"/\\|?*#[\]\p{Cc}]+/gu, ' ').replace(/\s+/g, ' ')
     .replace(/^[. ]+|[. ]+$/g, '') || 'Exercise';
@@ -58,6 +62,14 @@ export function hasLegacyExerciseFilename(path: string, exercise: Exercise): boo
 
 export function workoutFilename(date: string, session: bigint): string {
   return session === 1n ? `${date}.json` : `${date}-${session}.json`;
+}
+
+export function dayWorkoutPath(root: string, date: string): string {
+  return `${root}/Workouts/${date.slice(0, 4)}/${date}-day.json`;
+}
+
+export function datedWorkoutPaths(date: string, paths: readonly string[]): string[] {
+  return paths.filter((path) => path.endsWith('.json') && path.slice(path.lastIndexOf('/') + 1).startsWith(date)).sort();
 }
 
 export function nextWorkoutSession(date: string, paths: readonly string[]): bigint {

@@ -1,7 +1,7 @@
 import { chromium, expect, test as base, type BrowserContext, type Page, type TestInfo } from '@playwright/test';
 import { Buffer } from 'node:buffer';
 import { spawn } from 'node:child_process';
-import { access, copyFile, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { access, copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import process from 'node:process';
@@ -28,9 +28,9 @@ interface ObsidianFixture {
   vault: string;
 }
 
-export const test = base.extend<{ obsidian: ObsidianFixture }>({
-  // eslint-disable-next-line no-empty-pattern -- Playwright requires a destructured fixture argument.
-  obsidian: async ({}, use, testInfo) => {
+export const test = base.extend<{ obsidian: ObsidianFixture; androidStorage: boolean }>({
+  androidStorage: [false, { option: true }],
+  obsidian: async ({ androidStorage }, use, testInfo) => {
     if (process.platform !== 'win32') throw new Error('The UI suite requires Windows and Obsidian 1.15.0.');
     const executable = process.env.OBSIDIAN_EXECUTABLE ?? join(process.env.LOCALAPPDATA ?? '', 'Obsidian', 'Obsidian.exe');
     await access(executable);
@@ -39,7 +39,7 @@ export const test = base.extend<{ obsidian: ObsidianFixture }>({
     const fixture = await mkdtemp(join(temp, fixturePrefix));
     const vault = join(fixture, 'Workout Journal');
     try {
-      await runObsidian(executable, vault, fixture, use, testInfo);
+      await runObsidian(executable, vault, fixture, use, testInfo, androidStorage);
     } finally {
       await removeFixture(fixture, temp);
     }
@@ -55,7 +55,7 @@ async function removeFixture(fixture: string, temp: string): Promise<void> {
 }
 
 async function runObsidian(
-  executable: string, vault: string, fixture: string, use: (value: ObsidianFixture) => Promise<void>, testInfo: TestInfo,
+  executable: string, vault: string, fixture: string, use: (value: ObsidianFixture) => Promise<void>, testInfo: TestInfo, androidStorage: boolean,
 ): Promise<void> {
   const appData = join(fixture, 'appdata');
   const profile = join(appData, 'obsidian');
@@ -78,6 +78,15 @@ async function runObsidian(
     writeFile(join(config, 'community-plugins.json'), '["rep-journal"]'),
     writeFile(join(exercises, exerciseName + '.md'), '---\n' + stringify(frontmatter) + '---\n'),
   ]);
+
+  if (androidStorage) {
+    // Select the plugin's Android storage path while retaining the installed host's real vault and event behavior.
+    const entry = join(plugin, 'main.js');
+    const bundle = await readFile(entry, 'utf8');
+    await writeFile(entry, `const api = require('obsidian');
+const mobile = { ...api, Platform: { ...api.Platform, isDesktop: false, isAndroidApp: true } };
+(function(require) {\n${bundle}\n})(id => id === 'obsidian' ? mobile : require(id));`);
+  }
 
   const child = spawn(executable, [
     `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',

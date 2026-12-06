@@ -9,11 +9,15 @@ export interface ExerciseSession {
   sets: WorkoutSet[];
 }
 
-export interface StrengthPoint {
+interface StrengthEstimate {
+  value: number;
+  formulas?: { epley: number; brzycki: number };
+}
+
+export interface StrengthPoint extends StrengthEstimate {
   date: string;
   sessionId: string;
   set: WorkoutSet;
-  value: number;
 }
 
 export interface WeeklyVolume {
@@ -107,10 +111,18 @@ export function progressExercises(data: LedgerData): ExerciseChoice[] {
   return [...catalog.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
+function strengthEstimate(set: WorkoutSet, unit: WeightUnit): StrengthEstimate | null {
+  const { load, reps } = set;
+  if (load?.mode !== 'weight' || load.value <= 0 || reps === undefined || reps < 1 || reps > 10 || !Number.isInteger(reps)) return null;
+  const weight = convertWeight(load.value, load.unit, unit);
+  if (reps === 1) return { value: weight };
+  const epley = weight * (1 + reps / 30);
+  const brzycki = weight * 36 / (37 - reps);
+  return { value: (epley + brzycki) / 2, formulas: { epley, brzycki } };
+}
+
 export function estimatedMax(set: WorkoutSet, unit: WeightUnit): number | null {
-  if (set.load?.mode !== 'weight' || set.load.value <= 0 || set.reps === undefined || set.reps > 10) return null;
-  const weight = convertWeight(set.load.value, set.load.unit, unit);
-  return set.reps === 1 ? weight : weight * (1 + set.reps / 30);
+  return strengthEstimate(set, unit)?.value ?? null;
 }
 
 export function strengthTrend(history: ExerciseSession[], unit: WeightUnit): StrengthPoint[] {
@@ -118,9 +130,9 @@ export function strengthTrend(history: ExerciseSession[], unit: WeightUnit): Str
   for (const { workout, sets } of [...history].sort((a, b) => compareWorkouts(a.workout, b.workout))) {
     let best: StrengthPoint | undefined;
     for (const set of sets) {
-      const value = estimatedMax(set, unit);
-      if (value !== null && (!best || value > best.value)) {
-        best = { date: workout.date, sessionId: workout.id, set, value };
+      const estimate = strengthEstimate(set, unit);
+      if (estimate && (!best || estimate.value > best.value)) {
+        best = { date: workout.date, sessionId: workout.id, set, ...estimate };
       }
     }
     if (best) points.push(best);

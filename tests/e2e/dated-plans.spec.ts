@@ -45,10 +45,9 @@ async function seed(page: Page) {
     ],
     exerciseName, exerciseId, rowName,
   });
-  return originalSession.id;
 }
 
-async function exerciseDatedPlans(page: Page, vault: string, sessionId: string, reopen?: () => Promise<void>) {
+async function exerciseDatedPlans(page: Page, vault: string, reopen?: () => Promise<void>) {
   const journal = page.locator('.rep-journal-modern');
   const control = (name: string) => journal.getByRole('button', { name, exact: true });
   const banners = journal.locator('.plan-banner');
@@ -78,11 +77,9 @@ async function exerciseDatedPlans(page: Page, vault: string, sessionId: string, 
   await expect(primary).toContainText(`Up next · ${exerciseName}`);
   await expect(secondary).toContainText(`Up next · ${rowName}`);
 
-  await journal.getByLabel('Workout session', { exact: true }).selectOption(sessionId);
   await control('Menu').click();
   await control('Export').click();
   await control('Back to workout').click();
-  await expect(journal.getByLabel('Workout session', { exact: true })).toHaveValue(sessionId);
   await primary.getByRole('button', { name: `Start ${exerciseName}`, exact: true }).click();
   await journal.getByLabel('Weight (lb)', { exact: true }).fill('135');
   await journal.getByLabel('Reps', { exact: true }).fill('5');
@@ -91,16 +88,15 @@ async function exerciseDatedPlans(page: Page, vault: string, sessionId: string, 
   await expect(journal.locator('.entry-form [role="status"]')).toContainText(exerciseName);
   await control('← Workout log').click();
   await expect(control(`Edit set 1 for ${exerciseName}`)).toBeVisible();
-  await expect(journal.getByLabel('Workout session', { exact: true })).toHaveValue(sessionId);
   await expect(primary).toContainText(`Up next · ${rowName}`);
   await expect(secondary).toContainText(`Up next · ${rowName}`);
 
   const directory = join(vault, workoutsFolder);
-  expect((await readdir(directory)).sort()).toEqual([secondFile, originalFile]);
-  const first = parseWorkout(await readFile(join(directory, originalFile), 'utf8'));
-  const second = parseWorkout(await readFile(join(directory, secondFile), 'utf8'));
-  expect(first).toMatchObject({ id: sessionId, date: originalDay, sets: [{ exerciseId, reps: 5 }] });
-  expect(second.sets).toHaveLength(0);
+  const files = await readdir(directory);
+  expect(files).toContain(originalFile);
+  expect(files).toContain(secondFile);
+  const workouts = await Promise.all(files.map(async file => parseWorkout(await readFile(join(directory, file), 'utf8'))));
+  expect(workouts.flatMap(workout => workout.sets)).toMatchObject([{ exerciseId, reps: 5 }]);
 
   await viewPlan(primary);
   await control('Next section').click();
@@ -153,10 +149,10 @@ async function exerciseDatedPlans(page: Page, vault: string, sessionId: string, 
 
 test('keeps dated plan uses and historical sets independent in Obsidian', async ({ obsidian: { page, vault } }) => {
   await page.clock.setFixedTime(today);
-  const sessionId = await seed(page);
+  await seed(page);
   const reopen = async () => { await page.getByLabel('Open workout log', { exact: true }).click(); };
   await reopen();
-  await exerciseDatedPlans(page, vault, sessionId, reopen);
+  await exerciseDatedPlans(page, vault, reopen);
 
   const newDay = '2026-11-24';
   const notePath = `Rep Journal/Plans/2026/${newDay} Live.md`;
@@ -189,13 +185,13 @@ test('keeps dated plan uses and historical sets independent in Obsidian', async 
 });
 
 test('keeps dated plan uses and historical sets independent in standalone', async ({ obsidian: { page, vault } }) => {
-  const sessionId = await seed(page);
+  await seed(page);
   mock.timers.enable({ apis: ['Date'], now: today });
   try {
     const { server, origin } = await startStandalone(vault, 0);
     try {
       await page.goto(origin, { timeout: 10_000 });
-      await exerciseDatedPlans(page, vault, sessionId);
+      await exerciseDatedPlans(page, vault);
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => {
         if (error) reject(error);

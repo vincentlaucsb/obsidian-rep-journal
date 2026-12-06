@@ -1,10 +1,11 @@
 import { FileSystemAdapter, MarkdownView, Notice, Platform, Plugin, PluginSettingTab, requireApiVersion, Setting, TFolder, type Events, type SettingDefinitionItem, type TAbstractFile, type TFile, type WorkspaceLeaf } from 'obsidian';
-import { isWorkoutFilePath, journalFolder, journalSettingsFile, normalizeJournalFolder, parseJournalSettings, readJournalFolder, readMeasurementSystem } from './journal-paths.ts';
-import { writeDesktopJournalSettings } from './desktop-journal-settings.ts';
+import { isWorkoutFilePath, journalFolder, journalSettingsFile, normalizeJournalFolder, parseJournalSettings, readJournalFolder, readMeasurementSystem, readRestTimerEnabled } from './journal-paths.ts';
+import { automaticCsvLockTarget, updateDesktopJournalFile, withDesktopAutomaticCsvLock, writeDesktopJournalSettings } from './desktop-journal-settings.ts';
 import { errorMessage, isRecord, isUnit, makeId, type ExerciseNote, type WeightUnit } from './model.ts';
 import { MODERN_JOURNAL_VIEW, ModernJournalView, type JournalScreen } from './modern-journal-view.ts';
 import { createObsidianJournalAdapter } from './obsidian-journal-adapter.ts';
 import { drawObsidianStrengthChart, drawObsidianWeeklyCardio, drawObsidianWeeklyVolumeChart } from './obsidian-strength-chart.ts';
+import { renderProgressSvg } from './progress-svg.ts';
 import { runProgressCli } from './progress-cli.ts';
 import { affectsExerciseNotes } from './repo/exercise-repository.ts';
 import { affectsDatedPlanFolder, datedPlanDate } from './repo/plan-repository.ts';
@@ -12,6 +13,7 @@ import { LedgerRepository } from './repository.ts';
 import { excludesWorkoutJson, jsonSyncSetting, mountSyncIndicator } from './obsidian-sync.ts';
 import { defaultMeasurementSystem, isMeasurementSystem, journalWeightUnit, type MeasurementSystem } from './units.ts';
 import { installGarminPrompt } from './garmin-prompt.ts';
+import { splitFolder } from './training-split.ts';
 import garminPrompt from '../prompts/rep-journal-garmin/SKILL.md';
 
 const legacyView = 'set-ledger-workout-view';
@@ -23,6 +25,7 @@ export default class RepJournalPlugin extends Plugin {
   private preferences: Record<string, unknown> = {};
   private settingsWrites: Promise<unknown> = Promise.resolve();
   private sharedMeasurementSystem?: MeasurementSystem;
+  restTimerEnabled = true;
   private repository?: LedgerRepository;
   private adapter?: ReturnType<RepJournalPlugin['createAdapter']>;
 
@@ -46,6 +49,7 @@ export default class RepJournalPlugin extends Plugin {
       const settings = await this.readJournalSettings();
       const folder = readJournalFolder(settings);
       this.sharedMeasurementSystem = readMeasurementSystem(settings, defaultMeasurementSystem(this.weightUnit));
+      this.restTimerEnabled = readRestTimerEnabled(settings);
       this.repository = this.createRepository(folder);
     } catch (error: unknown) {
       new Notice(`Could not read ${journalSettingsFile}. ${errorMessage(error)}`);
@@ -89,18 +93,31 @@ export default class RepJournalPlugin extends Plugin {
       this.registerCliHandler('rep-journal:progress', 'Read exercise progress from the journal', {
         exercise: { value: '<name, alias, or ID>', description: 'Exercise to look up', required: true },
         since: { value: '<YYYY-MM-DD>', description: 'Include sessions on or after this date' },
-        format: { value: 'text|json', description: 'Output format (default: text)' },
-      }, ({ exercise, since, format }) => runProgressCli({ exercise, since, format }, async () => {
+        format: { value: 'text|json|svg', description: 'Output format (default: text)' },
+        chart: { value: 'strength|weekly-sets|weekly-reps|weekly-weight|weekly-comparison', description: 'Chart to export as SVG (default: strength)' },
+        range: { value: '1W|1M|3M|6M|1Y|Max', description: 'Date range for the strength chart' },
+      }, ({ exercise, since, format, chart, range }) => runProgressCli({ exercise, since, format, chart, range }, async () => {
         const settings = await this.readJournalSettings();
         const repository = this.createRepository(readJournalFolder(settings));
         const unit = journalWeightUnit(readMeasurementSystem(settings, defaultMeasurementSystem(this.weightUnit)));
         return { data: await repository.read({ fresh: true }), unit };
-      }));
+      }, request => renderProgressSvg(activeDocument, request)));
     }
   }
 
   private createRepository(root: string): LedgerRepository {
-    return new LedgerRepository(this.app.vault, root, this.desktopVaultStat());
+    const { vault } = this.app;
+    const { adapter } = vault;
+    if (Platform.isDesktop && adapter instanceof FileSystemAdapter) {
+      const fs = require('node:fs/promises');
+      const wait = (delay: number) => new Promise<void>((resolve) => { window.setTimeout(resolve, delay); });
+      return new LedgerRepository(vault, root, this.desktopVaultStat(), (path) => fs.readFile(adapter.getFullPath(path), 'utf8'),
+        {
+          dayWorkout: (path, update) => updateDesktopJournalFile(fs, adapter.getFullPath(path), { label: path, waitForLock: true }, makeId(), wait, update),
+          withAutomaticCsvLock: (write) => withDesktopAutomaticCsvLock(fs, adapter.getFullPath(automaticCsvLockTarget), wait, write),
+        });
+    }
+    return new LedgerRepository(vault, root);
   }
 
   private desktopVaultStat() {
@@ -114,12 +131,39 @@ export default class RepJournalPlugin extends Plugin {
     const repository = this.repository;
     if (!repository) return;
     const vault = this.app.vault;
+    const disk = vault.adapter;
+    const splits = splitFolder(repository.root);
     const vaultKey = vault.adapter instanceof FileSystemAdapter ? vault.adapter.getBasePath() : vault.getName();
     const adapter = createObsidianJournalAdapter(vault, repository, {
       vaultKey: repository.root === journalFolder ? `obsidian:${vaultKey}` : JSON.stringify(['obsidian', vaultKey, repository.root]),
       statFile: this.desktopVaultStat(),
+      writeSplitState: Platform.isDesktop && disk instanceof FileSystemAdapter ? async (path, update) => {
+        await updateDesktopJournalFile(require('node:fs/promises'), disk.getFullPath(path), { label: path }, makeId(),
+          (delay) => new Promise<void>((resolve) => { window.setTimeout(resolve, delay); }), update);
+      } : undefined,
+      watchSplits: (refresh) => {
+        let timer: number | undefined;
+        const changed = (path: unknown) => {
+          if (typeof path !== 'string' || (path !== splits && !path.startsWith(`${splits}/`))) return;
+          window.clearTimeout(timer);
+          timer = window.setTimeout(refresh, 100);
+        };
+        const events: Events = vault;
+        const subscriptions = [
+          events.on('raw', changed),
+          vault.on('create', (file) => changed(file.path)),
+          vault.on('modify', (file) => changed(file.path)),
+          vault.on('delete', (file) => changed(file.path)),
+          vault.on('rename', (file, previous) => { changed(file.path); changed(previous); }),
+        ];
+        return () => {
+          window.clearTimeout(timer);
+          subscriptions.forEach((subscription) => vault.offref(subscription));
+        };
+      },
       weightUnit: () => this.weightUnit,
-      measurementSystem: () => this.refreshMeasurementSystem(),
+      measurementSystem: async () => (await this.refreshDisplaySettings()).measurementSystem,
+      displaySettings: () => this.refreshDisplaySettings(),
       reportExportError: (error) => { new Notice(`Could not update the automatic CSV. ${errorMessage(error)}`); },
       openExerciseNote: (exercise) => { void this.openExerciseNote(exercise); },
     });
@@ -194,28 +238,40 @@ export default class RepJournalPlugin extends Plugin {
       return !!root && (affectsExerciseNotes(file, root, path) ||
         (file instanceof TFolder ? affectsDatedPlanFolder(path, root) : !!datedPlanDate(path, root)));
     };
-    const onChange = (file: TAbstractFile): void => { if (affects(file)) refresh(); };
+    const onChange = (file: TAbstractFile): void => {
+      this.adapter?.recordChanged(file.path);
+      if (affects(file)) refresh();
+    };
     let workoutTimer: number | undefined;
-    const arrivals = new Set<string>();
+    const changedWorkouts = new Set<string>();
     const onWorkoutPath = (path: unknown): void => {
       if (typeof path !== 'string' || !this.repository || !isWorkoutFilePath(path, this.repository.root)) return;
-      arrivals.add(path);
+      changedWorkouts.add(path);
       if (workoutTimer !== undefined) return;
       workoutTimer = hostWindow.setTimeout(() => {
         workoutTimer = undefined;
-        const paths = [...arrivals];
-        arrivals.clear();
-        for (const view of this.journalViews()) void view.refreshWorkoutFiles(paths);
+        const paths = [...changedWorkouts];
+        changedWorkouts.clear();
+        for (const view of this.journalViews()) void view.refreshWorkoutFiles(paths).catch(() => undefined);
       }, 150);
     };
     // Raw adapter notifications also cover files absent from Obsidian's file index.
     const events: Events = vault;
-    this.registerEvent(events.on('raw', onWorkoutPath));
-    this.registerEvent(vault.on('create', (file) => onWorkoutPath(file.path)));
-    this.registerEvent(vault.on('create', onChange));
-    this.registerEvent(vault.on('modify', onChange));
-    this.registerEvent(vault.on('delete', onChange));
+    this.registerEvent(events.on('raw', (path: unknown) => {
+      if (typeof path === 'string') this.adapter?.recordChanged(path);
+      onWorkoutPath(path);
+    }));
+    const onFileChange = (file: TAbstractFile): void => {
+      onChange(file);
+      onWorkoutPath(file.path);
+    };
+    this.registerEvent(vault.on('create', onFileChange));
+    this.registerEvent(vault.on('modify', onFileChange));
+    this.registerEvent(vault.on('delete', onFileChange));
     this.registerEvent(vault.on('rename', (file, oldPath) => {
+      this.adapter?.recordChanged(oldPath);
+      this.adapter?.recordChanged(file.path);
+      onWorkoutPath(oldPath);
       onWorkoutPath(file.path);
       if (affects(file) || affects(file, oldPath)) refresh();
     }));
@@ -238,10 +294,17 @@ export default class RepJournalPlugin extends Plugin {
     }
   }
 
-  async refreshMeasurementSystem(): Promise<MeasurementSystem> {
-    const system = readMeasurementSystem(await this.readJournalSettings(), defaultMeasurementSystem(this.weightUnit));
-    this.sharedMeasurementSystem = system;
-    return system;
+  private async refreshDisplaySettings() {
+    const settings = await this.readJournalSettings();
+    this.sharedMeasurementSystem = readMeasurementSystem(settings, defaultMeasurementSystem(this.weightUnit));
+    this.restTimerEnabled = readRestTimerEnabled(settings);
+    return { measurementSystem: this.sharedMeasurementSystem, restTimerEnabled: this.restTimerEnabled };
+  }
+
+  async updateRestTimerEnabled(enabled: boolean): Promise<void> {
+    await this.updateSharedSettings({ restTimerEnabled: enabled });
+    this.restTimerEnabled = enabled;
+    for (const view of this.journalViews()) view.setRestTimerEnabled(enabled);
   }
 
   async updateMeasurementSystem(system: MeasurementSystem): Promise<void> {
@@ -290,6 +353,7 @@ export default class RepJournalPlugin extends Plugin {
 }
 
 const measurementSetting = { name: 'Measurement system', desc: 'Sets default units for new sets, workout history, and estimated 1RM.' };
+const restTimerSetting = { name: 'Rest timer', desc: 'Show elapsed minutes and seconds since your last set.' };
 const folderSetting = { name: 'Journal folder', desc: 'Path relative to the vault. Saving opens that journal in all workout log tabs.' };
 const garminSetting = { name: 'Garmin agent integration', desc: 'Install the Garmin sync prompt for local agents in this vault. For regular updates, give your agent access to a Garmin Connect Personal API key.' };
 
@@ -303,6 +367,7 @@ class RepJournalSettings extends PluginSettingTab {
       { ...jsonSyncSetting, visible: () => excludesWorkoutJson(this.app) },
       { ...folderSetting, render: (setting) => { this.addJournalFolderControl(setting); } },
       { ...measurementSetting, render: (setting) => { this.addMeasurementSystemControl(setting); } },
+      { ...restTimerSetting, render: (setting) => { this.addRestTimerControl(setting); } },
       ...(Platform.isDesktop ? [{ ...garminSetting, render: (setting: Setting) => { this.addGarminControl(setting); } }] : []),
     ];
   }
@@ -312,6 +377,7 @@ class RepJournalSettings extends PluginSettingTab {
     if (excludesWorkoutJson(this.app)) new Setting(this.containerEl).setName(jsonSyncSetting.name).setDesc(jsonSyncSetting.desc);
     this.addJournalFolderControl(new Setting(this.containerEl).setName(folderSetting.name).setDesc(folderSetting.desc));
     this.addMeasurementSystemControl(new Setting(this.containerEl).setName(measurementSetting.name).setDesc(measurementSetting.desc));
+    this.addRestTimerControl(new Setting(this.containerEl).setName(restTimerSetting.name).setDesc(restTimerSetting.desc));
     if (Platform.isDesktop) this.addGarminControl(new Setting(this.containerEl).setName(garminSetting.name).setDesc(garminSetting.desc));
   }
 
@@ -371,6 +437,22 @@ class RepJournalSettings extends PluginSettingTab {
         } catch (error: unknown) {
           control.setValue(this.journal.measurementSystem);
           new Notice(`Could not save the measurement system. ${errorMessage(error)}`);
+        } finally {
+          control.setDisabled(false);
+        }
+      });
+    });
+  }
+
+  private addRestTimerControl(setting: Setting): void {
+    setting.addToggle(control => {
+      control.setValue(this.journal.restTimerEnabled).onChange(async enabled => {
+        control.setDisabled(true);
+        try {
+          await this.journal.updateRestTimerEnabled(enabled);
+        } catch (error: unknown) {
+          control.setValue(this.journal.restTimerEnabled);
+          new Notice(`Could not save the rest timer setting. ${errorMessage(error)}`);
         } finally {
           control.setDisabled(false);
         }

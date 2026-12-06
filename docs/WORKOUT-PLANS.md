@@ -10,6 +10,27 @@ Each valid plan for the selected date appears in the workout log, even on days w
 
 Finishing or stopping a scheduled plan dismisses it for that date on this device. Start it again from **Menu → Plans**. You can start the same note manually on another date and track its progress independently. Rep Journal saves plan progress on this device and saves logged sets in the vault.
 
+## Repeat plans with a training split
+
+Under **Menu → Plans**, choose **Create split**, give it a name, and add existing workout plans and optional rest days in the order you want. Save the split and choose **Activate**. Today shows the first item. Each occurrence of a repeated plan gets its own turn.
+
+Choose **Start** on the split card and log sets through the plan. **Done** on each section moves to the next section. **Done** on the final section completes the split turn and shows the completion until local midnight. On the next day, Today begins the next turn. Each rest item lasts one local calendar day. When Today reaches a workout plan, it waits there until you finish or skip it.
+
+**Stop plan** ends the attempt and leaves that plan next. **Skip** and **Skip Rest** move forward one item immediately. **Reset split** in **Menu → Plans** returns to the first item. Logged sets stay in workout history. You can still follow a dated plan or use **Log set** from Today, including on a rest day. Those workouts leave the rotation in place.
+
+You can also write or edit a split note directly under `Splits` in the configured journal folder.
+
+```markdown
+# Push/Pull/Legs
+
+1. [[Push]]
+2. [[Pull]]
+3. [[Legs]]
+4. Rest: optional easy cardio
+```
+
+Link to each plan with a wiki link. Use the full vault-relative path, including `.md`, if two notes have the same name. Use `Rest` for a rest day, or follow it with a hyphen or colon and a note. Spaces around the separator are optional. Add a separate numbered item for each rest day. If you reorder an active split and want to begin from the top, choose **Reset split**.
+
 ## Markdown format
 
 In Obsidian, plan introductions, section notes, and exercise instructions render as Markdown. A link such as `[[Rep Journal/Exercises/Dead Bug|Dead Bug technique and video]]` displays its alias and opens the vault note in a new tab. Relative links resolve from the plan note’s folder. The standalone app displays these instructions as plain text.

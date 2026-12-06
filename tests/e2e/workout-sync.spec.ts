@@ -1,12 +1,12 @@
 import { expect } from '@playwright/test';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { createWorkout, localDate, makeId } from '../../src/model.ts';
+import { createWorkout, localDate, makeId, parseWorkout } from '../../src/model.ts';
 import { startStandalone } from '../../scripts/standalone-server.ts';
 import { exerciseId, exerciseName, test } from './obsidian.ts';
 
 for (const host of ['Obsidian', 'standalone'] as const) {
-  test(`discovers arriving workout JSON in an open ${host} journal and preserves drafts`, async ({ obsidian: { page, vault } }) => {
+  test(`reflects new and externally edited workout JSON in an open ${host} journal and preserves drafts`, async ({ obsidian: { page, vault } }) => {
     const server = host === 'standalone' ? await startStandalone(vault, 0) : undefined;
     try {
       if (server) await page.goto(server.origin);
@@ -28,34 +28,48 @@ for (const host of ['Obsidian', 'standalone'] as const) {
           };
         });
       }
-      async function arrive(path: string, reps: number) {
-        const workout = createWorkout(date);
+      async function writeSet(path: string, reps: number, append = false) {
+        const workout = append ? parseWorkout(await readFile(join(folder, path), 'utf8')) : createWorkout(date);
         workout.sets.push({ id: makeId(), exerciseId, exerciseName, reps, warmup: false, load: { mode: 'weight', value: 57, unit: 'lb' } });
         await writeFile(join(folder, path), JSON.stringify(workout));
       }
-      await expect(journal.getByText('No sets logged for this session.')).toBeVisible();
+      await expect(journal.getByText('No sets logged for this day.')).toBeVisible();
       await mkdir(join(folder, date.slice(0, 4)), { recursive: true });
-      await arrive(`${date.slice(0, 4)}/${date}.json`, 12);
+      await writeSet(`${date.slice(0, 4)}/${date}.json`, 12);
       await expect(journal.getByText('12 reps', { exact: true })).toBeVisible();
 
       await journal.getByRole('button', { name: `Log another set for ${exerciseName}` }).click();
       const reps = journal.getByLabel('Reps', { exact: true });
       await reps.fill('7');
-      const listing = server && page.waitForResponse(async (response) =>
-        response.url().endsWith('/api/workout-files') && (await response.json() as string[]).includes('Rep Journal/Workouts/incoming.json'));
-      await arrive('incoming.json', 14);
-      if (listing) await listing;
-      else await expect(page.locator('body')).toHaveAttribute('data-workout-arrival', 'seen');
+      await writeSet('incoming.json', 14);
+      if (!server) await expect(page.locator('body')).toHaveAttribute('data-workout-arrival', 'seen');
+      await expect(journal.locator('.session-reference').getByRole('listitem').filter({ hasText: '14 reps' })).toBeVisible();
+      await expect(reps).toHaveValue('7');
+      await expect(reps).toBeFocused();
+
+      const existing = `${date.slice(0, 4)}/${date}.json`;
+      const incomingPath = join(folder, 'incoming.json');
+      const incoming = await readFile(incomingPath);
+      await Promise.all([writeSet(existing, 15, true), writeFile(incomingPath, '{ incomplete')]);
+      await expect(journal.locator('.session-reference').getByRole('listitem').filter({ hasText: '15 reps' })).toBeVisible();
+      await expect(journal.locator('.session-reference').getByRole('listitem').filter({ hasText: '14 reps' })).toBeVisible();
       await expect(reps).toHaveValue('7');
       await expect(reps).toBeFocused();
       await journal.getByRole('button', { name: '← Workout log' }).click();
       await expect(journal.getByText('14 reps', { exact: true })).toBeVisible();
+      await expect(journal.getByText('15 reps', { exact: true })).toBeVisible();
+      await expect(journal.getByText('12 reps', { exact: true })).toBeVisible();
+
+      const recovered = parseWorkout(incoming.toString('utf8'));
+      recovered.sets[0].reps = 17;
+      await writeFile(incomingPath, JSON.stringify(recovered));
+      await expect(journal.getByText('17 reps', { exact: true })).toBeVisible();
 
       await journal.getByRole('button', { name: 'Calendar', exact: true }).click();
       const jump = journal.getByLabel('Workout date', { exact: true });
       await jump.fill('2001-01-02');
-      await arrive('another.json', 16);
-      await expect(journal.getByRole('button', { name: /, 3 workouts$/ })).toBeVisible();
+      await writeSet('another.json', 16);
+      await expect(journal.getByRole('button', { name: /, 4 sets$/ })).toBeVisible();
       await expect(jump).toHaveValue('2001-01-02');
     } finally {
       if (server) await new Promise<void>((resolve) => server.server.close(() => resolve()));

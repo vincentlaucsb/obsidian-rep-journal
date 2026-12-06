@@ -21,17 +21,18 @@ function post<T>(path: string, input: unknown): Promise<T> {
 }
 
 mountJournal(root, {
-  watchWorkoutFiles(onArrival) {
+  watchWorkoutFiles(onChange) {
     const cancel = new AbortController();
-    let previous = new Set<string>();
+    let cursor = 0;
     let timer: number;
     const check = async () => {
       try {
         if (document.hidden) return;
-        const paths = await request<string[]>('/api/workout-files', { signal: cancel.signal });
-        const added = paths.filter((path) => !previous.has(path));
-        if (added.length && !cancel.signal.aborted) await onArrival(added);
-        previous = new Set(paths);
+        const changes = await request<{ cursor: number; paths: string[] | null }>(
+          `/api/workout-files?since=${cursor}`, { signal: cancel.signal },
+        );
+        if (!cancel.signal.aborted && (!changes.paths || changes.paths.length)) await onChange(changes.paths);
+        cursor = changes.cursor;
       } catch {
         // A temporarily unavailable server will be checked again with the previous listing.
       } finally {
@@ -41,16 +42,29 @@ mountJournal(root, {
     void check();
     return () => { cancel.abort(); browser.clearTimeout(timer); };
   },
-  loadJournal: () => request('/api/journal'),
+  readWorkoutFiles: (paths) => post('/api/workout-changes', { paths }),
+  async loadJournal(_refreshCsv, openToday) {
+    if (openToday) openToday(await request('/api/journal/today'));
+    return request('/api/journal');
+  },
   saveMeasurementSystem: async (measurementSystem) => { await post('/api/settings', { measurementSystem }); },
+  saveRestTimerEnabled: async (restTimerEnabled) => { await post('/api/settings', { restTimerEnabled }); },
   enablePopover: async () => {
     const { apply, isSupported } = await import('/popover-fn.js');
     if (!isSupported()) apply();
   },
   listPlans: () => request('/api/plans'),
+  loadSplits: () => request('/api/splits'),
+  createSplit: (draft) => post('/api/splits', draft),
+  saveSplit: (command) => post('/api/split-rotation', command),
   readPlan: (path) => request('/api/plan?path=' + encodeURIComponent(path)),
   makeSetId: () => browser.crypto.randomUUID(),
-  saveSet: (input) => post('/api/sets', input),
+  async saveSet(input) {
+    const saved = await post<Awaited<ReturnType<JournalAdapter['saveSet']>>>('/api/sets', input);
+    const checkedRecords = request<Record<string, string[]>>('/api/records');
+    void checkedRecords.catch(() => undefined);
+    return { ...saved, checkedRecords };
+  },
   editWorkout: (input) => post('/api/workout-edits', input),
   saveExercise: (input) => post('/api/exercises', input),
   addStarter: (starterId) => post('/api/exercises', { starterId }),

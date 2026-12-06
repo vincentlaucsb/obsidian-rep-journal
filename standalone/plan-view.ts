@@ -10,7 +10,6 @@ export interface PlanViewProps {
   result?: ReturnType<typeof parseWorkoutPlan>;
   error?: string;
   active: { section: number; exercise: number } | null;
-  cannotLog: boolean;
   onBack: () => void;
   onStartPlan: () => void;
   onStopPlan: () => void;

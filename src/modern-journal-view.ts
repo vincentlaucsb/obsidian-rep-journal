@@ -43,8 +43,7 @@ export class ModernJournalView extends ItemView {
       renderPlanMarkdown: (host, markdown, sourcePath) => this.renderPlanMarkdown(host, markdown, sourcePath),
     }, (tag) => journalWindow.createEl(tag));
     this.journal = journal;
-    await journal.ready;
-    if (this.journal === journal) void this.refreshAutomaticCsv();
+    await journal.interactive;
   }
 
   private renderPlanMarkdown(host: HTMLElement, markdown: string, sourcePath: string): () => void {
@@ -98,6 +97,7 @@ export class ModernJournalView extends ItemView {
   }
 
   setMeasurementSystem(system: MeasurementSystem): void { this.journal?.setMeasurementSystem(system); }
+  setRestTimerEnabled(enabled: boolean): void { this.journal?.setRestTimerEnabled(enabled); }
 
   async refresh(): Promise<void> {
     await this.reload(true);

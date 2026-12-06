@@ -2,24 +2,39 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, rmdir, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { stringify } from 'yaml';
 import { toCsv, toJson } from '../src/exports.ts';
 import { readImportVault } from '../scripts/import-vault.ts';
 import { journalSettingsFile } from '../src/journal-paths.ts';
 import { maxPlanBytes } from '../src/journal-workflow.ts';
-import { changeWorkout, createWorkout, exerciseFrontmatter, makeId, parseWorkout, SCHEMA_VERSION, type ExerciseDetails } from '../src/model.ts';
+import { changeWorkout, createWorkout, exerciseFrontmatter, makeId, parseWorkout, SCHEMA_VERSION, type ExerciseDetails, type WeightUnit } from '../src/model.ts';
 import type { DatedPlanNote } from '../src/repo/plan-repository.ts';
 import { startStandalone } from '../scripts/standalone-server.ts';
 
-void test('standalone journal discovers dated plans without reading outside the configured structure', async (context) => {
+async function standaloneFixture(context: TestContext, prefix = 'rep-journal-standalone-') {
   const temporaryBase = resolve(tmpdir());
-  const fixture = await mkdtemp(join(temporaryBase, 'rep-journal-standalone-'));
+  const directory = await mkdtemp(join(temporaryBase, prefix));
+  const servers: Awaited<ReturnType<typeof startStandalone>>[] = [];
   context.after(async () => {
-    assert.equal(dirname(resolve(fixture)), temporaryBase);
-    assert.match(basename(fixture), /^rep-journal-standalone-/);
-    await rm(fixture, { recursive: true, force: true });
+    await Promise.all(servers.map(({ server }) => new Promise<void>((complete, reject) => {
+      server.close((error) => { if (error) reject(error); else complete(); });
+      server.closeAllConnections();
+    })));
+    assert.equal(dirname(resolve(directory)), temporaryBase);
+    assert.ok(basename(directory).startsWith(prefix));
+    await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
+  async function open(root: string, unit: WeightUnit = 'lb') {
+    const running = await startStandalone(root, 0, unit);
+    servers.push(running);
+    return running;
+  }
+  return { directory, open };
+}
+
+void test('standalone journal discovers dated plans without reading outside the configured structure', async (context) => {
+  const { directory: fixture, open } = await standaloneFixture(context);
   const root = join(fixture, 'Vault');
   const outside = join(fixture, 'Outside');
   const journalFolder = 'Training/Strength';
@@ -48,8 +63,7 @@ void test('standalone journal discovers dated plans without reading outside the 
   await writeFile(join(outside, '2025-03-01.md'), markdown);
   await symlink(outside, join(root, journalFolder, 'Plans', '2025'), 'junction');
 
-  const { server, origin } = await startStandalone(root, 0);
-  context.after(() => new Promise<void>((complete, reject) => server.close((error) => { if (error) reject(error); else complete(); })));
+  const { origin } = await open(root);
   const readJournal = async () => {
     const response = await fetch(`${origin}/api/journal`);
     assert.equal(response.status, 200);
@@ -69,13 +83,7 @@ void test('standalone journal discovers dated plans without reading outside the 
 });
 
 void test('standalone loads existing files and writes only the selected or new workout', async (context) => {
-  const temporaryBase = resolve(tmpdir());
-  const root = await mkdtemp(join(temporaryBase, 'rep-journal-standalone-'));
-  context.after(async () => {
-    assert.equal(dirname(resolve(root)), temporaryBase);
-    assert.match(basename(root), /^rep-journal-standalone-/);
-    await rm(root, { recursive: true, force: true });
-  });
+  const { directory: root, open } = await standaloneFixture(context);
 
   const exercise: ExerciseDetails = {
     name: 'Bench Press', aliases: ['Bench'], equipment: '', loadMode: 'weight', unit: 'lb', archived: false, measurements: ['weight', 'reps'],
@@ -109,8 +117,7 @@ void test('standalone loads existing files and writes only the selected or new w
     await writeFile(join(directory, 'Excluded plan.md'), planText);
   }
 
-  const { server, origin } = await startStandalone(root, 0, 'kg');
-  context.after(() => new Promise<void>((complete, reject) => server.close((error) => { if (error) reject(error); else complete(); })));
+  const { origin } = await open(root, 'kg');
   const index = await fetch(origin);
   assert.equal(index.status, 200);
   assert.match(await index.text(), /Rep Journal[\s\S]*\/bootstrap\.js/);
@@ -283,21 +290,14 @@ void test('standalone loads existing files and writes only the selected or new w
   assert.equal((await manual.json() as typeof newSession).workout.id, idle.id);
   assert.equal(await readFile(join(root, journalFolder, 'Exports', 'rep-journal.csv'), 'utf8'), toCsv((await readImportVault(root, journalFolder)).data));
   assert.ok(!(await readdir(root)).includes('Different folder'));
-  const restarted = await startStandalone(root, 0, 'kg');
-  context.after(() => new Promise<void>((complete, reject) => restarted.server.close((error) => { if (error) reject(error); else complete(); })));
+  const restarted = await open(root, 'kg');
   const restartedJournal = await (await fetch(`${restarted.origin}/api/journal`)).json() as { vaultKey: string; workouts: unknown[] };
   assert.notEqual(restartedJournal.vaultKey, journal.vaultKey);
   assert.deepEqual(restartedJournal.workouts, []);
 });
 
 void test('standalone progress and export use the active journal and preserve the CSV when refresh fails', async (context) => {
-  const temporaryBase = resolve(tmpdir());
-  const root = await mkdtemp(join(temporaryBase, 'rep-journal-exports-'));
-  context.after(async () => {
-    assert.equal(dirname(resolve(root)), temporaryBase);
-    assert.match(basename(root), /^rep-journal-exports-/);
-    await rm(root, { recursive: true, force: true });
-  });
+  const { directory: root, open } = await standaloneFixture(context, 'rep-journal-exports-');
 
   const exerciseId = makeId();
   const missingId = makeId();
@@ -324,9 +324,12 @@ void test('standalone progress and export use the active journal and preserve th
   const laterPath = join(folderPath, `${date}-2.json`);
   await writeFile(earlyPath, JSON.stringify(early));
   await writeFile(laterPath, JSON.stringify(later));
-  const { server, origin } = await startStandalone(root, 0, 'kg');
-  context.after(() => new Promise<void>((complete, reject) => server.close((error) => { if (error) reject(error); else complete(); })));
+  const { origin } = await open(root, 'kg');
   const csvPath = join(folder, 'Exports', 'rep-journal.csv');
+  const initialExport = await fetch(`${origin}/api/exports`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin }, body: JSON.stringify({ format: 'automatic-csv' }),
+  });
+  assert.equal(initialExport.status, 200);
   const originalData = (await readImportVault(root)).data;
   assert.deepEqual(originalData.issues, []);
   assert.equal(await readFile(csvPath, 'utf8'), toCsv(originalData));
@@ -345,18 +348,23 @@ void test('standalone progress and export use the active journal and preserve th
   }
   const report = await (await fetch(`${origin}/api/progress?exercise=${exerciseId}`)).json() as {
     selected: { aliases: string[]; archived: boolean }; unit: string; tags: unknown[];
+    weeklyVolume: Array<{ date: string; sets: number; reps: number; weight: number }>;
     sessions: Array<{ id: string; number: number; sets: string[]; estimatedMax: number }>;
-    trend: Array<{ date: string; sessionId: string; number: number; value: number; set: string }>;
+    trend: Array<{ date: string; sessionId: string; number: number; value: number; set: string; formulas: { epley: number; brzycki: number } }>;
   };
   assert.deepEqual(report.selected.aliases, ['Bench']);
   assert.equal(report.selected.archived, true);
   assert.deepEqual(report.tags, [{ group: 'role', name: 'Main' }]);
   assert.equal(report.unit, 'kg');
+  assert.deepEqual(report.weeklyVolume, [{ date, sets: 3, reps: 19, weight: 50 * 5 + 88 * 0.45359237 * 8 }]);
   assert.deepEqual(report.sessions.map(({ id, number, sets }) => ({ id, number, sets })), [
     { id: later.id, number: 2, sets: ['5 reps · 50 kg', '6 reps'] },
     { id: early.id, number: 1, sets: ['8 reps · 39.92 kg'] },
   ]);
-  assert.equal(report.sessions[0].estimatedMax, 50 * (1 + 5 / 30));
+  const epley = 50 * (1 + 5 / 30);
+  const brzycki = 50 * 36 / (37 - 5);
+  assert.equal(report.sessions[0].estimatedMax, (epley + brzycki) / 2);
+  assert.deepEqual(report.trend[1].formulas, { epley, brzycki });
   assert.deepEqual(report.trend.map(({ sessionId, date, number, set }) => ({ sessionId, date, number, set })), [
     { sessionId: early.id, date, number: 1, set: '8 reps · 39.92 kg' },
     { sessionId: later.id, date, number: 2, set: '5 reps · 50 kg' },

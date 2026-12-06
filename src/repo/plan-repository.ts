@@ -1,5 +1,6 @@
 import type { PlanNote } from '../journal-workflow.ts';
 import { isDate, type ExerciseChoice } from '../model.ts';
+import { isSplitNotePath, isWorkoutPlanInSplitFolder } from '../training-split.ts';
 import { parseWorkoutPlan, type WorkoutPlan } from '../workout-plan.ts';
 
 export interface DatedPlanNote {
@@ -76,6 +77,9 @@ export class PlanPickerRepository {
         }
         const markdown = await file.read();
         const dated = Boolean(datedPlanDate(path, this.root));
+        if (isSplitNotePath(path, this.root) && !isWorkoutPlanInSplitFolder(markdown)) {
+          return { path, entry: { revision: file.revision, checksExercises: false, note: undefined } };
+        }
         const checksExercises = dated || (/^ {0,3}##\s+\S/m.test(markdown) && /^ {0,3}###\s+\S/m.test(markdown));
         const plan = checksExercises ? parseWorkoutPlan(markdown, exercises).plan : undefined;
         const note = plan || dated || (checksExercises && /(?:plan|routine|superset|workout)/i.test(path))
