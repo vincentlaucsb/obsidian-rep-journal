@@ -296,7 +296,10 @@ export function validateSet(set: WorkoutSet): WorkoutSet {
 }
 
 export function parseWorkout(text: string): Workout {
-  const value: unknown = JSON.parse(text);
+  return validateWorkout(JSON.parse(text));
+}
+
+export function validateWorkout(value: unknown): Workout {
   if (!isRecord(value) || (value.schemaVersion !== LEGACY_SCHEMA_VERSION && value.schemaVersion !== SCHEMA_VERSION)) {
     throw new Error('Unsupported workout schema.');
   }
@@ -336,6 +339,26 @@ export function compareWorkouts(a: Workout, b: Workout, preferredId?: string | n
     a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
 }
 
+// CSV uses a fixed column order. Comparing JSON strings would report false
+// conflicts for legacy records with the same values in a different key order.
+function sameFields(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a)) {
+    return Array.isArray(b) && a.length === b.length && a.every((item, i) => sameFields(item, b[i]));
+  }
+  if (!isRecord(a) || !isRecord(b)) return false;
+  return Object.keys(a).every(key => sameFields(a[key], b[key])) &&
+    Object.keys(b).every(key => b[key] === undefined || Object.prototype.hasOwnProperty.call(a, key));
+}
+
+export function equalWorkout(a: Workout, b: Workout): boolean {
+  return sameFields(a, b);
+}
+
+export function equalWorkoutSet(a: WorkoutSet, b: unknown): boolean {
+  return sameFields(a, b);
+}
+
 export function changeWorkout(workout: Workout, change: WorkoutChange): Workout {
   if (change.kind === 'notes') {
     if (workout.notes !== change.original) throw new Error('The workout note changed. Refresh and try again.');
@@ -348,7 +371,7 @@ export function changeWorkout(workout: Workout, change: WorkoutChange): Workout 
   }
 
   const index = workout.sets.findIndex((set) => set.id === change.original.id);
-  if (index === -1 || JSON.stringify(workout.sets[index]) !== JSON.stringify(change.original)) {
+  if (index === -1 || !equalWorkoutSet(workout.sets[index], change.original)) {
     throw new Error('This set changed or was removed. Refresh and try again.');
   }
   const sets = [...workout.sets];
