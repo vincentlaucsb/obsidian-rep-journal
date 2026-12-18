@@ -61,6 +61,23 @@ void test('CSV round trips independent writers, LF, CRLF, BOM, binary, nested va
   assert.throws(() => changeWorkout(parsed.workout, { kind: 'remove', original }), /changed/);
 });
 
+void test('owned fields preserve historical names, embedded BOMs and split surrogate pairs', async () => {
+  const file = sample();
+  file.workout.notes = '\ufeff' + 'x'.repeat(4094) + '🏃\n' + 'y'.repeat(4095) + '🏋️';
+  const [set] = file.workout.sets;
+  for (const [i, exerciseName] of ['\ufeffOld name for exercise', '🏋️ Former name', set.exerciseName].entries()) {
+    file.workout.sets.push({ ...set, id: makeTestId(i), exerciseName });
+  }
+  const rows = workoutRows([file]).map(row => row.map(value => String(value ?? '')));
+  assert.deepEqual(await parseWorkoutCsv(await serializeWorkoutCsv([file])), [file]);
+  rows[1][7] = '9007199254740991';
+  assert.throws(() => workoutsFromRows(rows), /Invalid set count/);
+
+  function makeTestId(i: number) {
+    return '00000000-0000-4000-8000-00000000000' + i;
+  }
+});
+
 void test('many mixed workouts across WASM batches, large fields, repeated reads and memory growth', async () => {
   const files = generate(20000).workouts;
   for (const file of files) file.path = file.path.replace('Rep Journal/Workouts/', '');

@@ -147,6 +147,10 @@ export function isDate(value: unknown): value is string {
 
 export function isTimestamp(value: unknown): value is string {
   if (typeof value !== 'string') return false;
+  // Days 01–28 exist in every month. Avoid allocating a Date and a second
+  // ISO string for these canonical values. Keep the round trip for month
+  // boundaries, extended years and every other spelling.
+  if (value.length === 24 && /^\d{4}-(?:0[1-9]|1[012])-(?:0[1-9]|1\d|2[0-8])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\.\d{3}Z$/.test(value)) return true;
   const timestamp = new Date(value);
   return Number.isFinite(timestamp.valueOf()) && timestamp.toISOString() === value;
 }

@@ -31,16 +31,26 @@ export class ProgressIndex {
 
   private add(workout: Workout) {
     this.workouts.set(workout.id, workout);
-    const day = this.days.get(workout.date) ?? [];
-    day.push(workout);
-    this.days.set(workout.date, day);
-    for (const set of workout.sets) {
-      const history = this.histories.get(set.exerciseId) ?? [];
-      if (history.at(-1)?.workout !== workout) {
-        history.push({ workout, sets: [] });
-        this.histories.set(set.exerciseId, history);
+    const day = this.days.get(workout.date);
+    if (day) day.push(workout);
+    else this.days.set(workout.date, [workout]);
+    // Most exercises occur in short consecutive runs. Slice once to give
+    // each session an exact-sized array. Supersets can revisit a run later.
+    const { sets } = workout;
+    for (let start = 0; start < sets.length;) {
+      const id = sets[start].exerciseId;
+      let end = start + 1;
+      while (end < sets.length && sets[end].exerciseId === id) end++;
+      const history = this.histories.get(id);
+      const latest = history?.at(-1);
+      if (latest?.workout === workout) {
+        for (let i = start; i < end; i++) latest.sets.push(sets[i]);
+      } else {
+        const session = { workout, sets: sets.slice(start, end) };
+        if (history) history.push(session);
+        else this.histories.set(id, [session]);
       }
-      history[history.length - 1].sets.push(set);
+      start = end;
     }
   }
 

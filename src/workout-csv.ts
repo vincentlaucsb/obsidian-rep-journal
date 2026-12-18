@@ -16,8 +16,10 @@ function checkKeys(value: object, fields: readonly string[]) {
 }
 
 // UTF-8 cannot round-trip isolated UTF-16 surrogate code units in legacy JSON.
+// Use the native scan where available, with a fallback for older WebViews.
+const wellFormed = (String.prototype as { isWellFormed?: () => boolean }).isWellFormed;
 function checkText(text: string) {
-  if (/[\ud800-\udfff]/u.test(text)) throw new Error('Invalid Unicode in workout data.');
+  if (wellFormed ? !wellFormed.call(text) : /[\ud800-\udfff]/u.test(text)) throw new Error('Invalid Unicode in workout data.');
 }
 
 function checkFields(workout: Workout) {
@@ -164,21 +166,34 @@ function decimal(text: string): number {
   return value;
 }
 
-function readSet(row: string[]) {
-  const warmup = row[12], mode = row[14], value = row[15], unit = row[16];
+// Quail returns slices of a decoded batch. On V8 a single UUID can otherwise
+// pin an entire month, including columns we already converted to numbers.
+// Copy UTF-16 code units exactly, even for long notes and embedded BOMs.
+function ownText(text: string): string {
+  let result = '';
+  for (let start = 0; start < text.length; start += 4096) {
+    const codes = new Array<number>(Math.min(4096, text.length - start));
+    for (let i = 0; i < codes.length; i++) codes[i] = text.charCodeAt(start + i);
+    result += String.fromCharCode(...codes);
+  }
+  return result;
+}
+
+function readSet(row: string[], shared: (text: string) => string) {
+  const warmup = row[12], mode = shared(row[14]), value = row[15], unit = shared(row[16]);
   if (warmup !== '0' && warmup !== '1') throw new Error('Invalid warmup flag.');
   if ((!mode || mode === 'bodyweight') && (value || unit)) throw new Error('Unexpected load fields.');
   // Build only the final objects. The model validates the completed workout,
   // including units and cross-field constraints, before anything is returned.
   const set: Partial<Record<keyof WorkoutSet, unknown>> = {
-    id: row[8], exerciseId: row[9], exerciseName: row[10], warmup: warmup === '1',
+    id: ownText(row[8]), exerciseId: shared(row[9]), exerciseName: shared(row[10]), warmup: warmup === '1',
   };
-  if (row[11]) set.loggedAt = row[11];
+  if (row[11]) set.loggedAt = ownText(row[11]);
   if (row[13]) set.reps = decimal(row[13]);
   if (mode) set.load = mode === 'bodyweight' ? { mode } : { mode, value: decimal(value), unit };
   if (row[17]) set.durationSeconds = decimal(row[17]);
-  if (row[18] || row[19]) set.distance = { value: decimal(row[18]), unit: row[19] };
-  if (row[20] || row[21]) set.elevationGain = { value: decimal(row[20]), unit: row[21] };
+  if (row[18] || row[19]) set.distance = { value: decimal(row[18]), unit: shared(row[19]) };
+  if (row[20] || row[21]) set.elevationGain = { value: decimal(row[20]), unit: shared(row[21]) };
   const zones = row[22] || row[23] || row[24] || row[25] || row[26];
   if (zones || row[27] || row[28]) {
     set.cardio = {
@@ -200,6 +215,16 @@ export function workoutsFromRows(rows: string[][]): WorkoutFile[] {
   }
   const files: WorkoutFile[] = [];
   const unique = uniqueness();
+  // Pool only repeated columns, scoped to this parse. Historical names can
+  // differ even when the exercise ID matches.
+  const strings = new Map<string, string>();
+  function shared(text: string) {
+    const found = strings.get(text);
+    if (found !== undefined) return found;
+    const copy = ownText(text);
+    strings.set(copy, copy);
+    return copy;
+  }
   let i = 1;
   try {
     const check = (kind: string) => {
@@ -211,18 +236,19 @@ export function workoutsFromRows(rows: string[][]): WorkoutFile[] {
       const row = check('workout');
       blanks(row, 8);
       const [, id, path, schema, date, createdAt, notes, count] = row;
-      const sets = [];
       const size = decimal(count);
-      if (!Number.isSafeInteger(size) || size < 0) throw new Error('Invalid set count.');
+      if (!Number.isSafeInteger(size) || size < 0 || size > rows.length - i - 2) throw new Error('Invalid set count.');
+      const sets = new Array<ReturnType<typeof readSet>>(size);
       for (let n = 0; n < size; ++n) {
         ++i;
         const entry = check('set');
         if (entry[1] !== id) throw new Error('Set belongs to a different workout.');
         blanks(entry, 2, 8);
-        sets.push(readSet(entry));
+        sets[n] = readSet(entry, shared);
       }
-      const workout = validateWorkout({ schemaVersion: decimal(schema), id, date, createdAt, notes, sets });
-      const file = { path, workout };
+      const workout = validateWorkout({ schemaVersion: decimal(schema), id: ownText(id), date: ownText(date),
+        createdAt: ownText(createdAt), notes: ownText(notes), sets });
+      const file = { path: ownText(path), workout };
       unique(file);
       files.push(file);
       ++i;

@@ -24,6 +24,25 @@ void test('a replacement at the same day path retires the prior workout ID durin
   assert.deepEqual(index.report(exercise, 'lb'), exerciseProgress({ ...data, workouts: days.files }, exercise, 'lb'));
 });
 
+void test('separated runs in a superset stay in recorded order after reindexing', () => {
+  const data = generate(8);
+  const file = data.workouts[0];
+  const [a, b] = data.exercises;
+  for (const [i, exercise] of [a, a, b, a, b, b, a, a].entries()) {
+    file.workout.sets[i] = { ...file.workout.sets[i], exerciseId: exercise.id, exerciseName: exercise.name, reps: i + 1 };
+  }
+  const index = new ProgressIndex(data);
+  for (let pass = 0; pass < 2; pass++) {
+    for (const { id } of [a, b]) {
+      const result = index.report(id, 'lb');
+      assert.equal(result.sessions.length, 1);
+      assert.deepEqual(result, exerciseProgress(data, id, 'lb'));
+    }
+    file.workout = { ...file.workout, sets: [...file.workout.sets].reverse() };
+    index.update(file.workout);
+  }
+});
+
 void test('cached reports agree with a fresh ledger for every exercise and every date range', () => {
   const data = generate(3000);
   // Missing notes must pick the newest name and units, even for mixed records.

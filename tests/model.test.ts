@@ -8,7 +8,7 @@ import { toCsv, toJson, workoutContext, type ContextOptions } from '../src/expor
 import { automaticWorkout, latestWorkout, readLogSetInput } from '../src/journal-workflow.ts';
 import {
   changeWorkout, createWorkout, describeSet, exerciseFrontmatter, isDate, makeDaySetId, makeId, parseDuration, parseWorkout,
-  readExercise, SCHEMA_VERSION, setMeasurements, tagKey,
+  isTimestamp, readExercise, SCHEMA_VERSION, setMeasurements, tagKey,
   type ExerciseNote, type LedgerData, type Workout, type WorkoutSet,
 } from '../src/model.ts';
 
@@ -17,6 +17,23 @@ const exercise: ExerciseNote = {
   unit: 'lb', archived: false, path: 'Rep Journal/Exercises/Bench.md',
   measurements: ['weight', 'reps'], distanceUnit: 'm', tags: [{ group: 'muscles', name: 'Chest' }],
 };
+
+void test('timestamp validation agrees with canonical ISO round trips at calendar and clock boundaries', () => {
+  function check(value: string) {
+    const date = new Date(value);
+    assert.equal(isTimestamp(value), Number.isFinite(date.getTime()) && date.toISOString() === value, value);
+  }
+  for (const year of ['0000', '1900', '2000', '2024', '2025', '9999', '+010000', '-000001']) {
+    for (let m = 0; m <= 13; m++) {
+      for (let d = 0; d <= 32; d++) {
+        check(year + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0') + 'T23:59:59.999Z');
+      }
+    }
+  }
+  for (const time of ['00:00:00.000Z', '24:00:00.000Z', '12:60:00.000Z', '12:00:60.000Z', '01:02:03.00Z', '01:02:03.000+00:00']) {
+    check('2024-02-28T' + time);
+  }
+});
 
 void test('rejects a daily save retried against a different date', () => {
   const date = '2026-12-04';
