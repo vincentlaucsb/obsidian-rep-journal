@@ -1,5 +1,7 @@
 # Chart renderer
 
+The plugin also embeds the [Quail CSV engines](CSV.md#engine-and-offline-build). The offline test group exercises those storage bindings in addition to chart rendering.
+
 Rep Journal renders the estimated one-rep-max line, weekly reps and weight bars, and weekly heart-rate zone donut using svgplot. Its C++ code computes chart geometry, formats the axis and donut labels, and produces SVG. The JavaScript bindings use the module’s exported linear memory to exchange coordinates and results. The renderer sources and build recipe are available in the [svgplot 2.2.0 release source](https://github.com/vincentlaucsb/svgplot/tree/2.2.0).
 
 | Shipped component | Provenance |

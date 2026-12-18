@@ -1,5 +1,7 @@
 # Import workouts from JSON
 
+The input contract is the same in [monthly CSV journals](DATA.md#switch-to-monthly-csv). Imports group writes by month. Workout paths in the result are stable logical session keys. The corresponding physical file is `Workouts/YYYY-MM.csv` for the session's local date. Supply distinct set IDs across workouts or let the importer create them. Legacy JSON permits an explicit copy of a workout with reused set IDs. Resolve those duplicates before migration. The Garmin elevation command also works on monthly CSV and updates the derived export.
+
 Use the command-line importer with Node 22.18 or later. FitNotes and other workout exports can be converted into the same JSON format. The conversion can run in an LLM of your choice, and Rep Journal validates the result locally.
 
 ## Garmin Connect

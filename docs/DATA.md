@@ -28,11 +28,59 @@ New exercise files use readable names such as `Bench Press.md`. If a name is tak
 
 An older note without `exercise_tags` shows the starter tags if its name or alias matches a single starter exercise. Saving it writes your chosen tags. An explicitly empty list stays empty.
 
-## Workout JSON
+## Switch to monthly CSV
+
+This is an explicit, one-way format upgrade for a journal. Use the same command for a new, empty journal. A journal without a format marker or CSV files keeps the original JSON behavior, including new entries. This lets you deploy compatible clients everywhere before the first CSV write. The migration requires Node 22.18 or later, including for journals normally used on mobile. Use a fully synchronized desktop copy.
+
+1. Update the plugin and standalone app on every device. Finish synchronization. Stop the standalone server, close Obsidian and other writers, and pause sync on every device. Make an independent backup of the whole vault. Check available space for the original history, new partitions and temporary files.
+2. From this checkout, run `npm ci` and preview the configured journal. The preview reads the sources and validates a conversion in memory without creating files or taking a write lock.
+3. Inspect the folder, counts and sizes. Resolve any error before applying. Keep the same vault root and journal folder throughout.
+
+```sh
+npm run migrate -- --vault "path/to/vault"
+npm run migrate -- --vault "path/to/vault" --apply
+npm run migrate -- --vault "path/to/vault"
+```
+
+4. Confirm that the last report says `current`. Open one updated client, compare important historical sessions, and refresh the automatic export. Check each device's **Sync all other types** setting before resuming sync. Allow all files to arrive before editing on another device.
+5. **Reclaim space** only after verification. With writers stopped, copy `Workouts-legacy-v1` to a separate backup outside the synced vault. Compare the copy with the archive, confirm the preview still says `current`, and remove only the verified `Workouts-legacy-v1` directory from the journal. Rep Journal never purges this archive automatically. Keep an independent backup even after removing the synced copies.
+
+### Authority, interruption and recovery
+
+- Before `Workouts/format.rj` is published, original JSON is authoritative. The CLI discovers flat and four-digit year directories and validates every source. Duplicate keys, unsupported fields, invalid text, lossy numbers, duplicate IDs and conflicting session keys stop migration. A reserved dated key with a different workout date must be renamed to a unique non-date filename before conversion.
+- Applying uses the import lock and stages complete files without overwriting existing destinations. It rereads the monthly files using the production decoder and compares every logical key, workout field and ordered set, including all optional units and measurements. A matching file from a previous run is reusable. A mismatch stops the operation. The CLI rechecks the source list and bytes, then writes and verifies the marker. Each original is copied to its matching relative path under `Workouts-legacy-v1`, checked byte for byte, and removed from the active directory only after the backup and source agree. The CLI checks the committed outputs again after archival.
+- After the marker appears, CSV is authoritative. A retry checks any remaining JSON against the current CSV before archiving it. A completed retry validates the current tables and leaves later CSV edits intact. Neither host merges mixed representations. Incomplete, malformed or conflicting data produces issues and prevents publishing a partial automatic export. Close the apps and rerun the same preview and apply commands after an interruption. An abandoned `.rep-journal-import.lock` at the vault root can be removed after confirming that no import, migration or journal write is running.
+- A corrupt or unexpected staged file requires manual reconciliation. Preserve a copy of both versions outside the active directory. Before commit, restore a complete JSON tree and move only the failed staged outputs aside before retrying. After commit, restore missing or corrupt tables from a trusted copy and reconcile conflicting records by workout and set IDs. A mismatched JSON copy from an older client may contain unique edits. Preserve it and incorporate those edits before retiring it. Never resolve conflicts by comparing row counts or file dates alone.
+- **Rollback** with writers and sync stopped. Save the entire current journal outside the vault. If CSV has changed since migration, first reconcile those changes into the recovery copy of the JSON records. In a separate copy of the vault, move the CSV tables and marker out of `Workouts`, restore the original relative JSON paths from the archive and any still-active originals, and verify the log and export. Restore that verified journal on each device before resuming sync. Simply removing the marker or reinstalling an old plugin does not roll back the data.
+
+No transaction spans the files or devices. The import lock does not stop Obsidian, day logging, sync software or text editors. The initial month list detects out-of-order arrival or disappearance of a migrated partition. A month created later can arrive independently. A complete deletion of that later file or a valid last-writer-wins replacement is indistinguishable from an intentional external edit. Keep file history and never edit the same month simultaneously on different devices. Refresh manually if a sync replacement preserved its timestamp and the host emitted no event.
+
+### CSV storage layout
+
+```text
+Rep Journal/
+  Exercises/Bench Press.md
+  Plans/2026/2026-12-17.md
+  Workouts/format.rj
+  Workouts/2026-11.csv
+  Workouts/2026-12.csv
+  Workouts-legacy-v1/2026/2026-12-17-day.json
+  Splits/Upper Lower.md
+  Splits/rotation.json
+  Exports/rep-journal.csv
+```
+
+The marker is small structured state, for example `{"version":1,"months":["2026-11","2026-12"]}`. Its extension keeps older JSON scanners from treating it as a workout. Preserve it along with the tables. The [CSV schema](CSV.md) defines all columns, quoting, version checks and WASM integration. The date selects the physical month. A workout row retains a logical filename relative to `Workouts` so a session stays identifiable across conversion, even when several sessions share a day. The app and import results still expose those stable keys as `path`. In a CSV journal the corresponding disk file is `Workouts/YYYY-MM.csv`.
+
+Each month orders sessions chronologically by local day and the existing start-time and ID tie breakers. Sets follow their workout in recorded order. The Today preview reads only the relevant month of workout bodies, followed by full history loading. A fresh complete report or export reads every month. A change replaces one complete table, including counts and a final integrity row. Blind append would not support backdated entries, ordered edits, deletion or those count checks. Desktop writers use a shared per-file lock, revision checks and staged replacement. The mobile adapter uses create or process against current bytes. Keep backups because these APIs cannot guarantee crash durability or exclude external writers.
+
+Exercise definitions, plans and splits stay in Markdown. The small rotation object and root settings stay in JSON because each represents one structured state with optional fields. The automatic set export retains its original separate format and spreadsheet escaping.
+
+## Workout fields and legacy JSON
 
 Each workout file has `schemaVersion`, `id`, local `date` (`YYYY-MM-DD`), UTC `createdAt`, `notes`, and an ordered `sets` array. Several files can share a date. Each set stores `id`, `exerciseId`, `exerciseName` at entry, and the measurements recorded for that set.
 
-Newly logged sets go in `Workouts/YYYY/YYYY-MM-DD-day.json` for their workout date. Today and the calendar also show sets from existing and imported files for that date, including older files directly under `Workouts`. Editing a saved set or note updates its original file. Opening a day does not rewrite or merge its files.
+In a legacy journal newly logged sets go in `Workouts/YYYY/YYYY-MM-DD-day.json` for their workout date. Today and the calendar also show sets from existing and imported files for that date, including older files directly under `Workouts`. Editing a saved set or note updates its original file. Opening a day does not rewrite or merge its files.
 
 | Set field | Value |
 | --- | --- |
@@ -48,7 +96,7 @@ The `warmup` flag remains in saved files and exports for compatibility. New sets
 
 The day view groups sets by exercise and uses recorded set times to order entries from different files. Untimed entries retain their recorded sequence within a file. A gap between sets does not start another workout.
 
-New daily entries use a UUIDv8 set ID whose first eight characters encode the local workout date as `YYYYMMDD`. Retrying the same entry checks that day's file for its ID. Imports and existing sets retain their original IDs.
+New daily entries use a UUIDv8 set ID whose first eight characters encode the local workout date as `YYYYMMDD`. Retrying the same entry checks the logical day record for its ID. Imports and existing sets retain their original IDs.
 
 Workout files that use only the original reps and load shape retain schema version `1`. Adding time, distance, elevation gain, cardio measurements, or a set without both reps and load advances that file to schema version `2`. Version `2` can contain both old and new set shapes. Editing a recorded measurement uses its original unit and precision. Enable **Elevation gain** on an exercise to add it when logging a set or editing a set with no elevation recorded. Clear the field in the set editor to remove the measurement.
 
