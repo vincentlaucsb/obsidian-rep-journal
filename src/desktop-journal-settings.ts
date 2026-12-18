@@ -70,7 +70,7 @@ export async function updateDesktopJournalFile(
       // An editor or sync tool may update the file while Windows denies a rename.
       const stat = await statDestination();
       if (stat && !stat.isFile()) throw new Error(`Expected a file at ${label}.`);
-      const before = stat ? await fs.readFile(path, 'utf8') : undefined;
+      const before = stat ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await fs.readFile(path)) : undefined;
       const after = update(before);
       if (before === after) return after;
       const staging = await fs.open(temporary, 'wx');

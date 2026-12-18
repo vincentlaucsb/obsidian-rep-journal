@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { build, context } from 'esbuild';
+import { build, context, transform } from 'esbuild';
 import ts from 'typescript';
 import { svelteNotices, sveltePlugin } from './scripts/svelte-esbuild.ts';
 
@@ -11,6 +11,27 @@ const noticeFiles = ['LICENSE', ...(await readdir(noticeDir)).sort().map(name =>
 const notices = await Promise.all(noticeFiles.map(async name => `${name}\n${await readFile(new URL(name, svgplot), 'utf8')}`));
 const popoverNotice = await readFile(new URL('./node_modules/@oddbird/popover-polyfill/LICENSE', import.meta.url), 'utf8');
 
+const quail = new URL('./node_modules/quail-csv/dist/', import.meta.url);
+const offlineCsv = {
+  name: 'offline-quail',
+  setup(builder) {
+    builder.onResolve({ filter: /^quail-csv$/ }, () => ({ path: fileURLToPath(import.meta.resolve('quail-csv/single')) }));
+    builder.onLoad({ filter: /[/\\]quail-csv[/\\]dist[/\\]single\.js$/ }, async ({ path }) => {
+      // Even the single-file loader contains unreachable Emscripten network
+      // fallbacks. Disable them in this module only, before the bundle audit.
+      const { code } = await transform(await readFile(path, 'utf8'), {
+        define: { fetch: 'offlineOnly', XMLHttpRequest: 'offlineOnly', process: 'undefined' },
+        // Quail's private worker slot method is unrelated to Obsidian.request.
+        mangleProps: /^request$/,
+        mangleCache: { request: 'quailWorkerRequest' },
+        banner: 'function offlineOnly() { throw new Error("CSV requires embedded WebAssembly."); }',
+        legalComments: 'inline',
+      });
+      return { contents: code };
+    });
+  },
+};
+
 const options = {
   entryPoints: ['src/main.ts'],
   bundle: true,
@@ -19,7 +40,7 @@ const options = {
   target: 'es2020',
   external: ['obsidian', 'node:fs/promises'],
   loader: { '.md': 'text' },
-  plugins: [sveltePlugin],
+  plugins: [sveltePlugin, offlineCsv],
   // The npm package is also shipped as part of the single-file Obsidian plugin.
   banner: { js: `/*! svgplot, OddBird Popover, Svelte and bundled dependencies\n${[...notices, popoverNotice, ...svelteNotices].join('\n').replaceAll('*/', '* /')}\n*/` },
   // Emscripten probes its module directory even in its single-file build.
@@ -36,6 +57,15 @@ async function verifyOfflineBundle() {
   const expected = '8feb4b70833f07de31c5fd91c096c9f3c0bf498703b3a90172dc3b3026c80267';
   if (createHash('sha256').update(wasm).digest('hex') !== expected || !bundle.includes(wasm.toString('base64'))) {
     throw new Error('The plugin must embed the renderer documented in docs/WASM.md.');
+  }
+  for (const [name, hash] of [
+    ['scalar.wasm', 'c655384021573965437887cd0643f0a6236e701caf5bc6c8ab77ebfb618ecec6'],
+    ['simd.wasm', 'addea1249eaaf368fcd6292569d5c4315d5a6ed9f458698a29987a3ffba11c6f'],
+  ]) {
+    const bytes = await readFile(new URL(name, quail));
+    if (createHash('sha256').update(bytes).digest('hex') !== hash || !bundle.includes(bytes.toString('base64'))) {
+      throw new Error('The plugin must embed the Quail ' + name + ' documented in docs/CSV.md.');
+    }
   }
   // Inspect executable JS, so licenses, Markdown and embedded binary data cannot match.
   const networkNames = new Set(['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'WebTransport', 'sendBeacon', 'requestUrl']);

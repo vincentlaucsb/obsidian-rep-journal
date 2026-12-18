@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, readdir, rename, rm, rmdir, symlink, writeFil
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { setTimeout as wait } from 'node:timers/promises';
 import { stringify } from 'yaml';
 import { toCsv, toJson } from '../src/exports.ts';
 import { readImportVault } from '../scripts/import-vault.ts';
@@ -32,6 +33,41 @@ async function standaloneFixture(context: TestContext, prefix = 'rep-journal-sta
   }
   return { directory, open };
 }
+
+void test('standalone invalidates Progress on external notes, settings, CSV and legacy conflicts', async (context) => {
+  const { directory: root, open } = await standaloneFixture(context);
+  const journal = join(root, 'Rep Journal');
+  const workouts = join(journal, 'Workouts');
+  const notes = join(journal, 'Exercises');
+  await mkdir(workouts, { recursive: true });
+  await mkdir(notes);
+  const { origin } = await open(root);
+  let cursor = 0;
+  const changes = async () => {
+    const response = await fetch(`${origin}/api/workout-files?since=${cursor}`);
+    assert.equal(response.status, 200);
+    return await response.json() as { cursor: number; paths: string[] | null };
+  };
+  assert.deepEqual((await changes()).paths, []);
+  async function expectReset(path: string, text: string) {
+    cursor = (await changes()).cursor;
+    await writeFile(path, text);
+    for (let i = 0; i < 100; i++) {
+      const result = await changes();
+      if (result.cursor > cursor) {
+        assert.equal(result.paths, null, path);
+        return;
+      }
+      await wait(20);
+    }
+    assert.fail('No refresh signal for ' + path);
+  }
+  await expectReset(join(notes, 'Exercise.md'), 'Updated');
+  await expectReset(join(root, journalSettingsFile), '{"measurementSystem":"metric"}');
+  await expectReset(join(workouts, '2004-01.csv'), 'sync in progress');
+  await expectReset(join(workouts, 'format.rj'), '{"version":1,"months":["2004-01"]}');
+  await expectReset(join(workouts, 'incoming.json'), JSON.stringify(createWorkout('2004-01-01')));
+});
 
 void test('standalone journal discovers dated plans without reading outside the configured structure', async (context) => {
   const { directory: fixture, open } = await standaloneFixture(context);

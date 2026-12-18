@@ -79,7 +79,7 @@ for (const host of ['Obsidian', 'standalone'] as const) {
 
 test('warns about excluded JSON in a connected vault and clears the header icon when enabled', async ({ obsidian: { page } }) => {
   await page.getByLabel('Open workout log', { exact: true }).click();
-  const name = 'Workout JSON is excluded from Obsidian Sync';
+  const name = 'Workout JSON and CSV are excluded from Obsidian Sync';
   const icon = page.getByRole('button', { name });
   await expect(icon).toHaveCount(0);
   // Exercise the host integration with local Sync preferences and no remote account.

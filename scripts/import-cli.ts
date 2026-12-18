@@ -109,7 +109,7 @@ async function runAgainstVault(root: string, mode: ImportMode, input: unknown, b
     return { status: issues.length ? 1 : 0, issues, details: { written, plan: summary } };
   }
 
-  const plan = await planWorkoutImport(input, vault.data);
+  const plan = await planWorkoutImport(input, vault.data, { uniqueSetIds: vault.csv });
   const summary = summarizePlan(plan, vault.data);
   if (plan.issues.length || mode === 'plan') {
     return { status: plan.issues.length ? 2 : 0, issues: plan.issues, details: { plan: summary } };

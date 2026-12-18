@@ -818,3 +818,56 @@ void test('parses and validates a vault-relative journal folder', () => {
     assert.throws(() => parseJournalFolder(text));
   }
 });
+
+for (const desktop of [true, false]) {
+  void test(`CSV ${desktop ? 'desktop' : 'mobile'} only rewrites one month, checks external edits and preserves complete exports`, async () => {
+    const vault = new MemoryVault();
+    const repo = new LedgerRepository(vault, undefined, desktop ? vault.diskStat : undefined);
+    const exercise = await repo.saveExercise(details);
+    const root = 'Rep Journal/Workouts';
+    await vault.createFolder(root);
+    await vault.create(root + '/format.rj', '{"version":1,"months":[]}');
+    const log = (date: string) => repo.saveDaySet(date, {
+      id: makeDaySetId(date), exerciseId: exercise.id, exerciseName: exercise.name,
+      reps: 7, warmup: false, load: { mode: 'weight', value: 91.234, unit: 'lb' },
+    });
+    const old = await log('2023-12-31');
+    const december = root + '/2023-12.csv';
+    const february = root + '/2024-02.csv';
+    const saved = await log('2024-02-29');
+    const extra = await repo.saveWorkout('2024-02-29', { kind: 'notes', value: 'Notes,\n零', original: '' });
+    const { read, process } = vault.adapter;
+    const bodies: string[] = [];
+    const writes: string[] = [];
+    vault.adapter.read = path => { bodies.push(path); return read(path); };
+    vault.adapter.process = (path, update) => { writes.push(path); return process(path, update); };
+    const data = await repo.read();
+    assert.deepEqual(data.issues, []);
+    assert.equal(data.workouts.length, 3);
+    assert.deepEqual(data.workouts.find(f => f.path === extra.path), extra);
+    bodies.length = 0;
+    assert.deepEqual(await repo.read(), data);
+    assert.equal(bodies.filter(path => path.endsWith('.csv')).length, desktop ? 0 : 2);
+    const bytes = await read(february);
+    await vault.adapter.write(february, bytes.replace('91.234', '92.234'));
+    const changed = (await repo.read()).workouts.find(file => file.path === saved.path)!;
+    assert.deepEqual(changed.workout.sets[0].load, { mode: 'weight', value: 92.234, unit: 'lb' });
+    await assert.rejects(repo.saveWorkout('2024-02-29', { kind: 'remove', original: saved.workout.sets[0] }, saved), /changed/);
+    writes.length = 0;
+    await repo.saveWorkout('2023-12-31', { kind: 'remove', original: old.workout.sets[0] }, old);
+    assert.deepEqual(writes, [december]);
+    assert.equal(await read(february), bytes.replace('91.234', '92.234'));
+    await Promise.all([repo.refreshAutomaticCsv(), repo.refreshAutomaticCsv()]);
+    const complete = toCsv(await repo.read({ fresh: true }));
+    const output = 'Rep Journal/Exports/rep-journal.csv';
+    assert.equal(await read(output), complete);
+    await vault.adapter.write(february, bytes.slice(0, -50));
+    await assert.rejects(repo.refreshAutomaticCsv(), /could not be read/);
+    assert.equal(await read(output), complete);
+    await vault.adapter.write(february, bytes);
+    await vault.create(root + '/copy.json', JSON.stringify(saved.workout));
+    await assert.rejects(log('2024-02-29'), /Conflicting/);
+    await assert.rejects(repo.refreshAutomaticCsv(), /Conflicting/);
+    assert.equal(await read(output), complete);
+  });
+}

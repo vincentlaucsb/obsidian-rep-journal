@@ -5,9 +5,10 @@ import {
   changeWorkout, errorMessage, isRecord, nameKey, parseWorkout,
   type SetElevationGain, type WorkoutFile, type WorkoutSet,
 } from '../src/model.ts';
+import { editSession, updateMonth } from '../src/repo/partitions.ts';
 import { importedSetId, readElevationGain, type ImportIssue } from '../src/workout-import.ts';
 import {
-  existingVaultFile, hasErrorCode, replaceVaultFile, readImportVault, VaultFileChanged, writeAutomaticCsv, type ImportVault,
+  desktopMonthWriter, existingVaultFile, hasErrorCode, replaceVaultFile, readImportVault, VaultFileChanged, writeAutomaticCsv, type ImportVault,
 } from './import-vault.ts';
 
 const urlNamespace = new Uint8Array([0x6b, 0xa7, 0xb8, 0x11, 0x9d, 0xad, 0x11, 0xd1, 0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4, 0x30, 0xc8]);
@@ -132,6 +133,14 @@ export async function writeGarminElevation(vault: ImportVault, plan: GarminEleva
     const { activityId, workoutId, setId, elevationGain } = result;
     const { path } = original;
     try {
+      if (vault.csv) {
+        await updateMonth(vault.folder, original.workout.date, desktopMonthWriter(vault.root), files =>
+          editSession(files, original, { kind: 'edit', original: set, set: { ...set, elevationGain } }, current => {
+            if (!isDeepStrictEqual(current, original.workout)) throw new VaultFileChanged();
+          }));
+        written.workouts.push({ activityId, workoutId, setId, path });
+        continue;
+      }
       const file = await existingVaultFile(vault.root, path);
       const bytes = await readFile(file);
       const text = bytes.toString('utf8');

@@ -380,3 +380,30 @@ void test('a workout changed during Garmin backfill is preserved even with the s
   assert.equal(await readFile(path, 'utf8'), external);
   assert.deepEqual((await readdir(join(root, vault.folder))).sort(), ['Exercises', 'Workouts']);
 });
+
+void test('CSV CLI import, Garmin preview, update and no-op retry preserve all other fields and export bytes', async context => {
+  const root = await scratchVault(context);
+  const folder = join(root, 'Rep Journal', 'Workouts');
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, 'format.rj'), '{"version":1,"months":[]}');
+  const before = await seedGarminRides(root, '71001', '71002');
+  assert.deepEqual(before.issues, []);
+  assert.equal(before.data.workouts.length, 2);
+  const path = join(folder, '2026-11.csv');
+  const bytes = await readFile(path);
+  assert.deepEqual((await readdir(folder)).sort(), ['2026-11.csv', 'format.rj']);
+  const input = backfillInput('71001', '71002');
+  const preview = runBackfill(root, input);
+  assert.equal(preview.status, 0);
+  assert.deepEqual(await readFile(path), bytes);
+  assert.equal(runBackfill(root, input, true).status, 0);
+  const revision = (await stat(path, { bigint: true })).mtimeNs;
+  const expected = before.data.workouts.find(file => file.workout.id === garminIds['71001'])!;
+  expected.workout.sets[0].elevationGain = { value: 0, unit: 'm' };
+  assert.deepEqual((await readImportVault(root)).data, before.data);
+  assert.equal(await readFile(join(root, before.folder, 'Exports/rep-journal.csv'), 'utf8'), toCsv(before.data));
+  const retry = runBackfill(root, input, true);
+  assert.equal(retry.status, 0);
+  assert.partialDeepStrictEqual(retry.output, { written: { workouts: [] } });
+  assert.equal((await stat(path, { bigint: true })).mtimeNs, revision);
+});

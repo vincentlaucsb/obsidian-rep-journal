@@ -478,7 +478,7 @@ function notesToCreate(
   return notes;
 }
 
-export async function planWorkoutImport(input: unknown, data: LedgerData): Promise<WorkoutImportPlan> {
+export async function planWorkoutImport(input: unknown, data: LedgerData, options: { uniqueSetIds?: boolean } = {}): Promise<WorkoutImportPlan> {
   const plan: WorkoutImportPlan = { exercises: [], workouts: [], skippedWorkoutIds: [], issues: [] };
   for (const problem of data.issues) issue(plan.issues, 'VAULT_DATA_INVALID', 'vault', problem);
   if (plan.issues.length) return plan;
@@ -497,7 +497,11 @@ export async function planWorkoutImport(input: unknown, data: LedgerData): Promi
   const drafts = await readExerciseDeclarations(input.exercises, catalog, plan.issues);
   const byId = new Map(data.workouts.map(({ workout }) => [workout.id, workout]));
   const byMeasurements = new Map<string, string>();
+  // Legacy JSON permits a caller to reuse set IDs under distinct workout
+  // IDs. CSV requires globally unique IDs, checked before the first write.
+  const setIds = options.uniqueSetIds ? new Set<string>() : undefined;
   for (const { workout } of data.workouts) {
+    if (setIds) for (const set of workout.sets) setIds.add(set.id);
     if (workout.sets.length) byMeasurements.set(workoutMeasurements(workout), workout.id);
   }
   const imported = new Set<string>();
@@ -535,6 +539,11 @@ export async function planWorkoutImport(input: unknown, data: LedgerData): Promi
       continue;
     }
     if (workout.sets.length) byMeasurements.set(workoutMeasurements(workout), workout.id);
+    if (setIds) for (const [i, set] of workout.sets.entries()) {
+      if (setIds.has(set.id)) issue(plan.issues, 'DUPLICATE_SET_ID', path + '.sets[' + i + '].id',
+        'Another workout already uses this set ID. Omit the supplied ID or use a distinct one.');
+      setIds.add(set.id);
+    }
     plan.workouts.push(workout);
   }
   if (plan.issues.length) return { ...plan, workouts: [], skippedWorkoutIds: [] };

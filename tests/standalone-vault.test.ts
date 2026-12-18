@@ -345,3 +345,48 @@ void test('standalone replacement retries sharing errors and checks the original
     syncBuiltinESMExports();
   }
 });
+
+void test('CSV serializes competing day saves and preserves the automatic export on missing or conflicting files', async context => {
+  const { root } = await testVault(context);
+  const dir = join(root, folder, 'Workouts');
+  await mkdir(dir);
+  const marker = join(dir, 'format.rj');
+  await writeFile(marker, '{"version":1,"months":[]}');
+  const store = { root, folder, read: () => readImportVault(root, folder) };
+  const date = localDate();
+  const requests = Array.from({ length: 5 }, (_, i) => ({
+    exerciseId: exercise.id, date, workoutId: null, dayLog: true,
+    setId: makeDaySetId(date), values: { weight: 70.5027 + i, reps: i + 1 },
+  }));
+  const errors: string[] = [];
+  const save = (input: typeof requests[number]) => saveStandaloneSet(store, input, 'lb', error => { if (error) errors.push(error); });
+  await Promise.all([...requests, requests[0]].map(save));
+  await refreshStandaloneCsv(store);
+  assert.deepEqual(errors, []);
+  const { data } = await store.read();
+  assert.deepEqual(data.issues, []);
+  assert.equal(data.workouts.length, 1);
+  const { workout } = data.workouts[0];
+  assert.deepEqual(workout.sets.map(s => s.id).sort(), requests.map(r => r.setId).sort());
+  for (const request of requests) {
+    const set = workout.sets.find(s => s.id === request.setId)!;
+    assert.equal(set.reps, request.values.reps);
+    assert.deepEqual(set.load, { mode: 'weight', value: request.values.weight, unit: 'lb' });
+  }
+  const csv = join(root, folder, 'Exports/rep-journal.csv');
+  assert.equal(await readFile(csv, 'utf8'), toCsv(data));
+  const original = workout.sets[1];
+  await editStandaloneWorkout(store, { date, workoutId: workout.id, change: { kind: 'remove', original } }, date, error => assert.ifError(error));
+  const expected = toCsv((await store.read()).data);
+  await refreshStandaloneCsv(store);
+  assert.equal(await readFile(csv, 'utf8'), expected);
+  const path = join(dir, date.slice(0, 7) + '.csv');
+  await writeFile(marker, JSON.stringify({ version: 1, months: [date.slice(0, 7)] }));
+  await rename(path, path + '.missing');
+  await assert.rejects(refreshStandaloneCsv(store), /Missing migrated partition/);
+  await assert.rejects(save(requests[0]), /Missing migrated partition/);
+  await rename(path + '.missing', path);
+  await writeFile(join(dir, 'copied.json'), JSON.stringify(workout));
+  await assert.rejects(refreshStandaloneCsv(store), /Conflicting file/);
+  assert.equal(await readFile(csv, 'utf8'), expected);
+});

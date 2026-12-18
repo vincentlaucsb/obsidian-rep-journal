@@ -8,10 +8,11 @@ import { exactRepRecordIds, progressExercises } from '../src/analytics.ts';
 import { readCatalogExercise } from '../src/catalog.ts';
 import { exportSnapshotFilename, serializeExport, type ExportFormat } from '../src/exports.ts';
 import {
-  ensureDirectory, exerciseNoteHeader, existingVaultFile, hasErrorCode, isInside, lockImportVault, readImportExercises, readImportVault, readJournalFolder, readLiveImportExercise,
+  desktopMonthWriter, usesCsvForDay, ensureDirectory, exerciseNoteHeader, existingVaultFile, hasErrorCode, isInside, lockImportVault, readImportExercises, readImportVault, readJournalFolder, readLiveImportExercise,
   replaceVaultFile, unchangedImportVaultRecords, writeAutomaticCsv, writeImportVault, writeNewFile,
 } from './import-vault.ts';
 import { appendDaySet, isWorkoutPlanPath, maxPlanBytes, prepareDaySet, prepareExerciseEdit, prepareLogSet, prepareStarter, prepareWorkoutEdit, readLogSetInput, workoutSaveResult, type WorkoutSaveResult, type PlanNote } from '../src/journal-workflow.ts';
+import { editSession, logDay, updateMonth } from '../src/repo/partitions.ts';
 import { dayWorkoutPath } from '../src/journal-paths.ts';
 import {
   changeWorkout, createWorkout, errorMessage, exerciseFrontmatter, exerciseUnitFields, localDate, parseWorkout, type Exercise, type ExerciseNote, type LedgerData,
@@ -289,6 +290,7 @@ type ReportAutomaticCsvError = (message?: string) => void;
 async function reuseWorkoutSnapshot(
   vault: Awaited<ReturnType<typeof readImportVault>>, revisions: RecordRevisions, saved: WorkoutFile,
 ): Promise<LedgerData | undefined> {
+  if (vault.csv) return;
   const data = ledgerWithCommittedWorkout(vault.data, saved);
   if (!data) return;
   try {
@@ -323,6 +325,10 @@ async function withVaultEdit<T extends WorkoutFile | ExerciseNote>(
 async function writeWorkoutChange(
   vault: Awaited<ReturnType<typeof readImportVault>>, date: string, change: WorkoutChange, original?: WorkoutFile, newWorkoutId?: string,
 ): Promise<WorkoutFile> {
+  if (vault.csv && original) {
+    if (vault.issues.length) throw new Error(vault.issues[0].message);
+    return updateMonth(vault.folder, date, desktopMonthWriter(vault.root), files => editSession(files, original, change));
+  }
   if (original) return applyToWorkout(vault.root, vault.folder, original, change);
   const workout = changeWorkout(createWorkout(date), change);
   if (newWorkoutId) workout.id = newWorkoutId;
@@ -343,17 +349,25 @@ async function saveStandaloneDaySet(store: StandaloneVault, request: ReturnType<
   if (note?.id !== request.exerciseId && !exerciseIssues.length) rememberStandaloneExercises(store, exercises);
   const issues = exerciseIssues.map(({ path, message }) => `${path}: ${message}`);
   const set = prepareDaySet({ exercises, issues }, request, unit, system, now);
-  const path = dayWorkoutPath(folder, request.date);
-  await ensureDirectory(root, folder, `Workouts/${request.date.slice(0, 4)}`);
-  const text = await updateDesktopJournalFile(fs, join(root, path), { label: path, waitForLock: true }, randomUUID(), wait, (text) => {
-    const current = text === undefined ? undefined : parseWorkout(text);
-    const workout = appendDaySet(request.date, set, current);
-    return workout === current && text !== undefined ? text : `${JSON.stringify(workout, null, 2)}\n`;
-  });
-  const workout = parseWorkout(text);
+  const saved = await saveDay();
   historyState(store).version++;
   void refreshStandaloneCsv(store).then(() => reportAutomaticCsv(), (error: unknown) => reportAutomaticCsv(errorMessage(error)));
-  return { path, workout };
+  return saved;
+
+  async function saveDay() {
+    if (await usesCsvForDay(root, folder, request.date)) {
+      return updateMonth(folder, request.date, desktopMonthWriter(root), files => logDay(folder, request.date, files, set));
+    }
+    const path = dayWorkoutPath(folder, request.date);
+    await ensureDirectory(root, folder, `Workouts/${request.date.slice(0, 4)}`);
+    const text = await updateDesktopJournalFile(fs, join(root, path), { label: path, waitForLock: true }, randomUUID(), wait, (text) => {
+      const current = text === undefined ? undefined : parseWorkout(text);
+      const workout = appendDaySet(request.date, set, current);
+      return workout === current && text !== undefined ? text : `${JSON.stringify(workout, null, 2)}\n`;
+    });
+    const workout = parseWorkout(text);
+    return { path, workout };
+  }
 }
 
 export function saveStandaloneSet(

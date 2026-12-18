@@ -38,9 +38,7 @@ const csvHeader = [
   'elevation_gain_value', 'elevation_gain_unit',
 ];
 
-function csvCell(value: string | number | boolean | undefined): string {
-  if (value === undefined) return '';
-  if (typeof value !== 'string') return String(value);
+function csvCell(value: string): string {
   const safe = /^[\s\uFEFF]*[=+\-@\t\r\n]/.test(value) ? `'${value}` : value;
   return `"${safe.replace(/"/g, '""')}"`;
 }
@@ -49,22 +47,65 @@ function requireCompleteData(data: LedgerData): void {
   if (data.issues.length) throw new Error(`Some training records could not be read. ${data.issues[0]}`);
 }
 
-export function toCsv(data: LedgerData): string {
+function* csvChunks(data: LedgerData): Generator<string> {
   requireCompleteData(data);
-  const names = new Map(data.exercises.map((exercise) => [exercise.id, exercise.name]));
+  const names = new Map(data.exercises.map((exercise) => [exercise.id, csvCell(exercise.name)]));
+  // Preserve the derived export's quoted strings and spreadsheet escaping.
+  // Only memoize repeated columns, never individual set IDs or prior ledgers.
+  const cells = new Map<string, string>();
+  function repeated(value?: string) {
+    if (value === undefined) return '';
+    const cached = cells.get(value);
+    if (cached !== undefined) return cached;
+    const text = csvCell(value);
+    cells.set(value, text);
+    return text;
+  }
   const rows = [csvHeader.join(',')];
   for (const { workout } of data.workouts) {
+    const session = [workout.id, workout.date, workout.createdAt].map(csvCell).join(',');
     for (const [index, set] of workout.sets.entries()) {
       const load = set.load?.mode === 'bodyweight' ? undefined : set.load;
       rows.push([
-        workout.id, workout.date, workout.createdAt, set.id, index + 1, set.exerciseId,
-        names.get(set.exerciseId) ?? set.exerciseName, set.reps, set.load?.mode, load?.value, load?.unit, set.warmup,
-        set.durationSeconds, set.distance?.value, set.distance?.unit,
-        set.elevationGain?.value, set.elevationGain?.unit,
-      ].map(csvCell).join(','));
+        session, csvCell(set.id), index + 1, repeated(set.exerciseId),
+        names.get(set.exerciseId) ?? csvCell(set.exerciseName), set.reps, repeated(set.load?.mode), load?.value, repeated(load?.unit), set.warmup,
+        set.durationSeconds, set.distance?.value, repeated(set.distance?.unit),
+        set.elevationGain?.value, repeated(set.elevationGain?.unit),
+      ].join(','));
+      if (rows.length >= 4096) {
+        yield rows.join('\r\n') + '\r\n';
+        rows.length = 0;
+      }
     }
   }
-  return `${rows.join('\r\n')}\r\n`;
+  if (rows.length) yield rows.join('\r\n') + '\r\n';
+}
+
+export function toCsv(data: LedgerData): string {
+  return [...csvChunks(data)].join('');
+}
+
+// Share the exact manual export encoder. Give rendering and pending input a
+// turn between large chunks and cancel obsolete work before publishing.
+export async function automaticCsv(data: LedgerData, superseded: () => boolean): Promise<string | undefined> {
+  const chunks: string[] = [];
+  let channel: MessageChannel | undefined;
+  try {
+    for (const chunk of csvChunks(data)) {
+      chunks.push(chunk);
+      if (chunk.length < 256_000) continue;
+      const { port1, port2 } = channel ??= new MessageChannel();
+      await new Promise<void>(resolve => {
+        port1.onmessage = () => resolve();
+        port2.postMessage(null);
+      });
+      if (superseded()) return;
+    }
+    return chunks.join('');
+  } finally {
+    channel?.port1.close();
+    channel?.port2.close();
+  }
 }
 
 export function toJson(data: LedgerData): string {

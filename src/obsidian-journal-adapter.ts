@@ -192,7 +192,7 @@ export function createObsidianJournalAdapter(
 
   return {
     recordChanged(path) {
-      if (scan && ((path.startsWith(repository.root + '/Workouts/') && path.endsWith('.json')) ||
+      if (scan && ((path.startsWith(repository.root + '/Workouts/') && /\.(?:json|csv|rj)$/i.test(path)) ||
         (path.startsWith(repository.root + '/Exercises/') && path.endsWith('.md')))) {
         changes.set(path, ++event);
       }

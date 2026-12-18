@@ -41,6 +41,8 @@ jobs:
       - name: Install Obsidian 1.15.0
         shell: pwsh
         run: ./scripts/install-test-obsidian.ps1
+      - name: Install the offline CSV test browser
+        run: npx playwright install chromium --only-shell
       - run: npm run test:ui
       - name: Upload Playwright diagnostics
         if: failure()

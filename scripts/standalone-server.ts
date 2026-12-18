@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
-import { watch, type FSWatcher } from 'node:fs';
+import { existsSync, watch, type FSWatcher } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { resolve } from 'node:path';
@@ -9,13 +9,14 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { build, transform } from 'esbuild';
 import { readContextOptions, workoutContext } from '../src/exports.ts';
-import { isWorkoutFilePath, journalFolder, parseJournalSettings, readMeasurementSystem, readRestTimerEnabled } from '../src/journal-paths.ts';
+import { isWorkoutFilePath, journalFolder, journalSettingsFile, parseJournalSettings, readMeasurementSystem, readRestTimerEnabled } from '../src/journal-paths.ts';
 import { exerciseProgress, workoutStarters } from '../src/journal-workflow.ts';
 import { errorMessage, isDate, isId, isRecord, isUnit, localDate, type WeightUnit } from '../src/model.ts';
 import { DatedPlanRepository, PlanPickerRepository } from '../src/repo/plan-repository.ts';
 import type { RecordRevisions } from '../src/repo/workout-snapshot.ts';
 import { weeklyCardioReport } from '../src/weekly-cardio.ts';
 import { LedgerRecordCache } from '../src/repo/record-cache.ts';
+import { formatPath, storageFile } from '../src/repo/partitions.ts';
 import { defaultMeasurementSystem, isMeasurementSystem, journalWeightUnit } from '../src/units.ts';
 import { listWorkoutFiles, readImportVault, readJournalFolder, readJournalSettingsBytes, resolveImportVaultRoot, updateJournalSettings } from './import-vault.ts';
 import { svelteNotices, sveltePlugin } from './svelte-esbuild.ts';
@@ -105,58 +106,74 @@ export async function startStandalone(vault: string, port = 4317, unit: WeightUn
     });
   });
   const workoutsFolder = `${folder}/Workouts`;
-  const workoutFolderParts = workoutsFolder.split('/');
   const workoutChanges = new Map<string, number>();
   let workoutCursor = 0;
   let resetWorkoutCursor = 0;
-  let workoutWatcher: FSWatcher | undefined;
-  function watchWorkouts() {
-    try {
-      workoutWatcher = watch(resolve(root, workoutsFolder), { recursive: true, persistent: false }, (_event, filename) => {
-        const relative = filename?.split('\\').join('/');
-        const path = `${workoutsFolder}/${relative}`;
-        if (relative && isWorkoutFilePath(path, folder)) {
-          workoutChanges.delete(path);
-          workoutChanges.set(path, ++workoutCursor);
-          if (workoutChanges.size > 512) {
-            const oldest = workoutChanges.keys().next().value;
-            if (oldest !== undefined) {
-              resetWorkoutCursor = Math.max(resetWorkoutCursor, workoutChanges.get(oldest) ?? 0);
-              workoutChanges.delete(oldest);
-            }
-          }
-        } else if (!relative || /^\d{4}$/.test(relative)) {
-          resetWorkoutCursor = ++workoutCursor;
-        }
-      });
-    } catch {
-      // Watch the nearest existing parent until Workouts is created.
-      workoutWatcher = undefined;
-      for (let depth = workoutFolderParts.length - 1; depth >= 0; depth--) {
-        try {
-          const parent = watch(resolve(root, ...workoutFolderParts.slice(0, depth)), { persistent: false }, (_event, filename) => {
-            if (workoutWatcher !== parent || (filename !== null && filename !== workoutFolderParts[depth])) return;
-            resetWorkoutCursor = ++workoutCursor;
-            parent.close();
-            watchWorkouts();
-          });
-          workoutWatcher = parent;
-          break;
-        } catch {
-          // This parent may also be missing.
+  function invalidateJournal() {
+    resetWorkoutCursor = ++workoutCursor;
+  }
+  function workoutChanged(relative: string) {
+    const path = `${workoutsFolder}/${relative}`;
+    if (!relative || /^\d{4}$/.test(relative) || storageFile(relative)) {
+      invalidateJournal();
+    } else if (isWorkoutFilePath(path, folder)) {
+      workoutChanges.delete(path);
+      workoutChanges.set(path, ++workoutCursor);
+      if (workoutChanges.size > 512) {
+        const oldest = workoutChanges.keys().next().value;
+        if (oldest !== undefined) {
+          resetWorkoutCursor = Math.max(resetWorkoutCursor, workoutChanges.get(oldest) ?? 0);
+          workoutChanges.delete(oldest);
         }
       }
     }
-    const watcher = workoutWatcher;
-    watcher?.on('error', () => {
-      watcher.close();
-      if (workoutWatcher === watcher) {
-        workoutWatcher = undefined;
-        resetWorkoutCursor = ++workoutCursor;
-      }
-    });
   }
-  server.once('close', () => workoutWatcher?.close());
+
+  // Watch only the two source trees and the settings file at the vault root.
+  // A missing tree needs a nonrecursive parent watcher until it exists.
+  function watchSource(directory: string, changed: (relative: string) => void) {
+    const parts = directory ? directory.split('/') : [];
+    let current: FSWatcher | undefined;
+    function start() {
+      if (current) return;
+      for (let depth = parts.length; depth >= 0; depth--) {
+        const parent = depth < parts.length;
+        try {
+          const watcher = watch(resolve(root, ...parts.slice(0, depth)), {
+            recursive: Boolean(directory) && !parent, persistent: false,
+          }, (_event, filename) => {
+            if (current !== watcher) return;
+            if (!parent) {
+              changed(filename?.split('\\').join('/') ?? '');
+              return;
+            }
+            if (filename !== null && filename !== parts[depth]) return;
+            invalidateJournal();
+            watcher.close();
+            current = undefined;
+            start();
+          });
+          current = watcher;
+          watcher.on('error', () => {
+            if (current !== watcher) return;
+            current = undefined;
+            watcher.close();
+            invalidateJournal();
+          });
+          break;
+        } catch {
+          // Try the nearest existing parent.
+        }
+      }
+    }
+    server.once('close', () => { current?.close(); current = undefined; });
+    return start;
+  }
+  const watchers = [
+    watchSource(workoutsFolder, workoutChanged),
+    watchSource(`${folder}/Exercises`, invalidateJournal),
+    watchSource('', path => { if (!path || path === journalSettingsFile) invalidateJournal(); }),
+  ];
 
   async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
     if (request.headers.host !== authority) {
@@ -174,7 +191,12 @@ export async function startStandalone(vault: string, port = 4317, unit: WeightUn
         if (!isRecord(input) || (input.paths !== null && (!Array.isArray(input.paths) || !input.paths.every((path): path is string => typeof path === 'string')))) {
           throw new Error('Choose workout files.');
         }
-        json(response, 200, await readStandaloneWorkoutFiles(root, folder, input.paths ?? await listWorkoutFiles(root, folder)));
+        const paths = input.paths ?? await listWorkoutFiles(root, folder);
+        if (input.paths === null && paths.some(storageFile)) {
+          const { data } = await store.read();
+          if (data.issues.length) throw new Error(data.issues[0]);
+          json(response, 200, { files: data.workouts, unreadable: [] });
+        } else json(response, 200, await readStandaloneWorkoutFiles(root, folder, paths));
       } else if (url.pathname === '/api/splits') {
         json(response, 200, await splits.create(input));
       } else if (url.pathname === '/api/split-rotation') {
@@ -222,20 +244,25 @@ export async function startStandalone(vault: string, port = 4317, unit: WeightUn
     } else if (request.method !== 'GET') {
       json(response, 405, { error: 'Unsupported request.' });
     } else if (url.pathname === '/api/workout-files') {
-      if (!workoutWatcher) watchWorkouts();
+      for (const start of watchers) start();
       const since = Number(url.searchParams.get('since'));
-      const paths = since < resetWorkoutCursor || since > workoutCursor ? null
+      // Once migrated, a legacy JSON change can signal a sync conflict. Never
+      // merge it into a CSV snapshot via the legacy incremental endpoint.
+      const migrated = since < workoutCursor && existsSync(resolve(root, formatPath(folder)));
+      const paths = migrated || since < resetWorkoutCursor || since > workoutCursor ? null
         : [...workoutChanges].filter(([, sequence]) => sequence > since).map(([path]) => path);
       json(response, 200, { cursor: workoutCursor, paths });
     } else if (url.pathname === '/api/journal' || url.pathname === '/api/journal/today') {
       const today = localDate();
       const preview = url.pathname === '/api/journal/today';
-      const [{ data }, settings] = await Promise.all([
+      const [{ data, issues }, settings] = await Promise.all([
         preview ? readImportVault(root, folder, undefined, records, today) : store.read(), loadDisplaySettings(),
       ]);
       if (!data.issues.length) rememberStandaloneExercises(store, data.exercises);
       const datedPlans = preview ? [] : await listStandaloneDatedPlans(root, folder, data, plans);
-      json(response, 200, { ...data, datedPlans, starters: workoutStarters(data), today, unit: journalWeightUnit(settings.measurementSystem), ...settings, vaultKey });
+      const unreadable = issues.filter(issue => issue.code === 'VAULT_RECORD_UNREADABLE' &&
+        isWorkoutFilePath(issue.path, folder)).map(issue => issue.path);
+      json(response, 200, { ...data, unreadable, datedPlans, starters: workoutStarters(data), today, unit: journalWeightUnit(settings.measurementSystem), ...settings, vaultKey });
     } else if (url.pathname === '/api/records') {
       json(response, 200, await readStandaloneRecords(store));
     } else if (url.pathname === '/api/exports') {
@@ -290,7 +317,7 @@ export async function startStandalone(vault: string, port = 4317, unit: WeightUn
       server.removeListener('error', reject);
       const address = server.address();
       if (address && typeof address !== 'string') authority = `${host}:${address.port}`;
-      watchWorkouts();
+      for (const start of watchers) start();
       resolveListening();
     });
   });
