@@ -1,0 +1,88 @@
+{
+  "suite": "memory",
+  "repetitions": 1,
+  "dominant": false,
+  "node": "v25.9.0",
+  "platform": "win32",
+  "cpu": "12th Gen Intel(R) Core(TM) i5-12400",
+  "results": [
+    {
+      "count": 100000,
+      "fixtureOnly": {
+        "heapUsed": 53796816,
+        "external": 8650579,
+        "arrayBuffers": 22947,
+        "rss": 328540160
+      },
+      "loaded": {
+        "heapUsed": 91108064,
+        "external": 8681218,
+        "arrayBuffers": 22947,
+        "rss": 330608640
+      },
+      "indexed": {
+        "heapUsed": 91092888,
+        "external": 8681218,
+        "arrayBuffers": 22947,
+        "rss": 330612736
+      },
+      "two": {
+        "heapUsed": 91202080,
+        "external": 8681218,
+        "arrayBuffers": 22947,
+        "rss": 330944512
+      },
+      "browsed": {
+        "heapUsed": 91281384,
+        "external": 8681218,
+        "arrayBuffers": 22947,
+        "rss": 330588160
+      },
+      "released": {
+        "heapUsed": 10078200,
+        "external": 8681218,
+        "arrayBuffers": 22947,
+        "rss": 330317824
+      }
+    },
+    {
+      "count": 500000,
+      "fixtureOnly": {
+        "heapUsed": 230342472,
+        "external": 8681218,
+        "arrayBuffers": 22947,
+        "rss": 835244032
+      },
+      "loaded": {
+        "heapUsed": 415855856,
+        "external": 8681218,
+        "arrayBuffers": 22947,
+        "rss": 837459968
+      },
+      "indexed": {
+        "heapUsed": 415839448,
+        "external": 8681218,
+        "arrayBuffers": 22947,
+        "rss": 837464064
+      },
+      "two": {
+        "heapUsed": 415844760,
+        "external": 8681218,
+        "arrayBuffers": 22947,
+        "rss": 837541888
+      },
+      "browsed": {
+        "heapUsed": 415858248,
+        "external": 8681218,
+        "arrayBuffers": 22947,
+        "rss": 837046272
+      },
+      "released": {
+        "heapUsed": 10145224,
+        "external": 8681218,
+        "arrayBuffers": 22947,
+        "rss": 831664128
+      }
+    }
+  ]
+}

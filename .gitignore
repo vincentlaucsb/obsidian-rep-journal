@@ -7,5 +7,6 @@ node_modules/
 .env
 .env.*
 /test-results/
+/journal-*.heapsnapshot
 /release-assets/
 /dev-vault/

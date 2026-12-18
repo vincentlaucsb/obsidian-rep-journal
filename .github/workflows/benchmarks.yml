@@ -38,8 +38,9 @@ jobs:
           for revision in base proposed; do
             (cd "$revision" && npm ci --ignore-scripts)
             node --expose-gc "$revision/scripts/bench/run.ts" all 1000,10000,100000 7 > "out/$revision.json"
+            node --expose-gc "$revision/scripts/bench/run.ts" memory 100000 > "out/$revision-memory.json"
           done
-          node proposed/scripts/bench/compare.ts out/base.json out/proposed.json > out/report.md
+          node proposed/scripts/bench/compare.ts out/base.json out/proposed.json out/base-memory.json out/proposed-memory.json > out/report.md
           cat out/report.md >> "$GITHUB_STEP_SUMMARY"
       - name: Compare reports against the base implementation
         run: node proposed/scripts/bench/oracle.ts base

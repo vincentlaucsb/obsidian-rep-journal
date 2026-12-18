@@ -1,5 +1,7 @@
 # Rep Journal measurements
 
+See the [heap investigation](HEAP.md) for the revised harness, comparable application memory profiles and 500k results. The original numbers below predate the memory changes.
+
 The [storage and CPU comparison](bench/comparison.md) includes individual medians and p95s. The [raw baseline](bench/before.json) and [new run](bench/after.json) additionally record call counts, bytes, GC events, heap and process RSS. [Progress](PROGRESS.md) covers interaction timing and browser limitations. [Workout CSV](CSV.md) covers the parser experiment.
 
 ## Results
@@ -34,7 +36,7 @@ The original [pre-change measurement](bench/initial.json) and [intermediate buil
 
 Use Node 22.18+ and `npm ci` in a checkout. The recorded runs used Windows, Node 25.9.0 and a Core i5-12400. Keep power settings and background load comparable. Neither the in-memory nor the disk harness takes a vault path. The disk run creates a temporary synthetic vault.
 
-Use `npm run bench:storage`, `npm run bench:analytics`, `npm run bench:parser` and `npm run bench:ui` individually or `npm run bench` for all four. Browser runs need a Playwright Chromium installation. For machine-readable results run the Node commands directly.
+Use `npm run bench:storage`, `npm run bench:analytics`, `npm run bench:parser` and `npm run bench:ui` individually or `npm run bench` for all four. Run `npm run bench:memory -- 100000,500000` separately to sample live objects without interfering with timers. Browser runs need a Playwright Chromium installation. For machine-readable results run the Node commands directly.
 
 ```sh
 node --expose-gc scripts/bench/run.ts all > after.json

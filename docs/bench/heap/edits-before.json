@@ -1,0 +1,127 @@
+{
+  "suite": "storage",
+  "repetitions": 15,
+  "dominant": false,
+  "node": "v25.9.0",
+  "platform": "win32",
+  "cpu": "12th Gen Intel(R) Core(TM) i5-12400",
+  "results": [
+    {
+      "count": 100000,
+      "storage": {
+        "workoutBytes": 18999257,
+        "workoutFiles": 254,
+        "journalBytes": 19033759,
+        "withExport": 39489584
+      },
+      "samples": {
+        "ingest": {
+          "median": 382.607,
+          "p95": 420.712,
+          "reads": 350,
+          "metadata": 351,
+          "readBytes": 19033759,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "reload": {
+          "median": 39.56,
+          "p95": 53.347,
+          "reads": 1,
+          "metadata": 351,
+          "readBytes": 2555,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "readProgress": {
+          "median": 35.493,
+          "p95": 50.29,
+          "reads": 1,
+          "metadata": 351,
+          "readBytes": 2555,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "externalEdit": {
+          "median": 34.864,
+          "p95": 34.864,
+          "reads": 2,
+          "metadata": 351,
+          "readBytes": 2919,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "refreshExport": {
+          "median": 468.722,
+          "p95": 568.275,
+          "reads": 351,
+          "metadata": 3,
+          "readBytes": 39489716,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "insert": {
+          "median": 3.571,
+          "p95": 9.181,
+          "reads": 3,
+          "metadata": 3,
+          "readBytes": 82528,
+          "writtenBytes": 79778,
+          "exportBytes": 0
+        },
+        "afterInsert": {
+          "median": 166.917,
+          "p95": 206.892,
+          "reads": 3,
+          "metadata": 352,
+          "readBytes": 20538158,
+          "writtenBytes": 0,
+          "exportBytes": 20456029
+        },
+        "edit": {
+          "median": 51.648,
+          "p95": 62.368,
+          "reads": 3,
+          "metadata": 380,
+          "readBytes": 84888,
+          "writtenBytes": 79778,
+          "exportBytes": 0
+        },
+        "afterEdit": {
+          "median": 141.081,
+          "p95": 179.832,
+          "reads": 3,
+          "metadata": 326,
+          "readBytes": 20538362,
+          "writtenBytes": 0,
+          "exportBytes": 20456029
+        },
+        "delete": {
+          "median": 54.473,
+          "p95": 74.911,
+          "reads": 3,
+          "metadata": 380,
+          "readBytes": 84888,
+          "writtenBytes": 79615,
+          "exportBytes": 0
+        },
+        "afterDelete": {
+          "median": 123.967,
+          "p95": 184.702,
+          "reads": 3,
+          "metadata": 326,
+          "readBytes": 20538199,
+          "writtenBytes": 0,
+          "exportBytes": 20455825
+        }
+      },
+      "memory": {
+        "startHeap": 48411040,
+        "retainedHeap": 156536744,
+        "peakRssKiB": 1516608,
+        "gcEvents": 246,
+        "gcMs": 922.267
+      }
+    }
+  ]
+}

@@ -14,6 +14,7 @@
     "lint": "npm run typecheck && eslint . --max-warnings=0",
     "migrate": "node scripts/migrate.ts",
     "bench:storage": "node --expose-gc scripts/bench/run.ts storage",
+    "bench:memory": "node --expose-gc scripts/bench/run.ts memory",
     "bench:analytics": "node --expose-gc scripts/bench/run.ts analytics",
     "bench:parser": "node --expose-gc scripts/bench-parser.ts",
     "bench:ui": "node scripts/bench-ui.ts",

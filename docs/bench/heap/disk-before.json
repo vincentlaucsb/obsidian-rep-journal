@@ -1,0 +1,105 @@
+{
+  "suite": "disk",
+  "repetitions": 7,
+  "dominant": false,
+  "node": "v25.9.0",
+  "platform": "win32",
+  "cpu": "12th Gen Intel(R) Core(TM) i5-12400",
+  "results": [
+    {
+      "count": 1000,
+      "storage": {
+        "workoutBytes": 200691,
+        "workoutFiles": 31,
+        "journalBytes": 235193,
+        "withExport": 439988
+      },
+      "disk": {
+        "cold": {
+          "median": 36.979,
+          "p95": 66.06
+        },
+        "warm": {
+          "median": 3.656,
+          "p95": 4.178
+        }
+      }
+    },
+    {
+      "count": 10000,
+      "storage": {
+        "workoutBytes": 1901275,
+        "workoutFiles": 32,
+        "journalBytes": 1935777,
+        "withExport": 3981863
+      },
+      "disk": {
+        "cold": {
+          "median": 69.236,
+          "p95": 85.293
+        },
+        "warm": {
+          "median": 3.448,
+          "p95": 5.918
+        }
+      }
+    },
+    {
+      "count": 50000,
+      "storage": {
+        "workoutBytes": 9502551,
+        "workoutFiles": 128,
+        "journalBytes": 9537053,
+        "withExport": 19767115
+      },
+      "disk": {
+        "cold": {
+          "median": 218.769,
+          "p95": 260.118
+        },
+        "warm": {
+          "median": 7.22,
+          "p95": 14.817
+        }
+      }
+    },
+    {
+      "count": 100000,
+      "storage": {
+        "workoutBytes": 18999257,
+        "workoutFiles": 254,
+        "journalBytes": 19033759,
+        "withExport": 39489584
+      },
+      "disk": {
+        "cold": {
+          "median": 435.61,
+          "p95": 463.127
+        },
+        "warm": {
+          "median": 11.351,
+          "p95": 12.69
+        }
+      }
+    },
+    {
+      "count": 500000,
+      "storage": {
+        "workoutBytes": 94968505,
+        "workoutFiles": 1260,
+        "journalBytes": 95003007,
+        "withExport": 197291094
+      },
+      "disk": {
+        "cold": {
+          "median": 2234.332,
+          "p95": 2459.636
+        },
+        "warm": {
+          "median": 48.673,
+          "p95": 58.993
+        }
+      }
+    }
+  ]
+}

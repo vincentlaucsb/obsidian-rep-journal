@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { performance, PerformanceObserver } from 'node:perf_hooks';
 import process from 'node:process';
 import { setImmediate } from 'node:timers/promises';
+import { writeHeapSnapshot } from 'node:v8';
 import { exerciseProgress } from '../../src/journal-workflow.ts';
 import { exerciseFrontmatter, type WorkoutFile } from '../../src/model.ts';
 import { createObsidianJournalAdapter } from '../../src/obsidian-journal-adapter.ts';
@@ -27,9 +28,10 @@ const hooks = registerHooks({
 const { LedgerRepository } = await import('../../src/repository.ts');
 hooks.deregister();
 
-const [, , suite = 'all', sizes = '1000,10000,50000,100000', runs = '7', skew] = process.argv;
+const [, , suite = 'all', sizes = '1000,10000,50000,100000', runs = suite === 'memory' ? '1' : '7', skew] = process.argv;
 const repetitions = Number(runs);
-assert(['all', 'analytics', 'storage', 'disk'].includes(suite) && Number.isSafeInteger(repetitions) && repetitions > 0);
+if (suite === 'memory') assert.equal(repetitions, 1, 'Run each heap profile in a separate process.');
+assert(['all', 'analytics', 'storage', 'disk', 'memory'].includes(suite) && Number.isSafeInteger(repetitions) && repetitions > 0);
 const counters = () => ({ reads: 0, metadata: 0, readBytes: 0, writtenBytes: 0, exportBytes: 0 });
 type Sample = ReturnType<typeof counters> & { ms: number };
 const round = (value: number) => Number(value.toFixed(3));
@@ -73,8 +75,10 @@ async function diskIngest(files: Map<string, string>, count: number) {
   }
 }
 
-async function bench(count: number) {
-  let data = generate(count, skew === 'dominant');
+// Finish the generator and monthly grouping in a separate frame. V8 can keep
+// block locals alive on an async stack even after they leave lexical scope.
+async function fixture(count: number) {
+  const data = generate(count, skew === 'dominant');
   const vault = new MemoryVault();
   const files = new Map<string, string>();
   for (const exercise of data.exercises) files.set(exercise.path, '---\n' + JSON.stringify(exerciseFrontmatter(exercise), null, 2) + '\n---\n');
@@ -107,8 +111,61 @@ async function bench(count: number) {
   }
   const storage = { workoutBytes, workoutFiles: files.size - data.exercises.length, journalBytes,
     withExport: journalBytes + Buffer.byteLength(toCsv(data)) };
-  if (suite === 'disk') return { count, storage, disk: await diskIngest(files, count) };
-  files.clear();
+  const disk = suite === 'disk' ? await diskIngest(files, count) : undefined;
+  return { vault, storage, disk, ids: data.exercises.map(e => e.id), generated: suite === 'analytics' ? data : undefined };
+}
+
+async function checkpoint(stage: string, count: number) {
+  await setImmediate();
+  gc();
+  await setImmediate();
+  gc();
+  const { heapUsed, external, arrayBuffers, rss } = process.memoryUsage();
+  if (process.env.SNAPSHOT === stage) writeHeapSnapshot('journal-' + count + '-' + stage + '.heapsnapshot');
+  return { heapUsed, external, arrayBuffers, rss };
+}
+
+async function profile(count: number) {
+  const { vault, ids } = await fixture(count);
+  const fixtureOnly = await checkpoint('fixture', count);
+  const adapter = createObsidianJournalAdapter(vault, new LedgerRepository(vault, 'Rep Journal', vault.diskStat), {
+    vaultKey: 'profile', weightUnit: () => 'lb', statFile: vault.diskStat,
+    reportExportError: error => assert.fail(String(error)), openExerciseNote: () => undefined,
+  });
+  const data = await adapter.loadJournal();
+  assert.deepEqual(data.issues, []);
+  assert.equal(data.workouts.reduce((n, file) => n + file.workout.sets.length, 0), count);
+  const loaded = await checkpoint('loaded', count);
+  const module = existsSync(new URL('../../src/progress-index.ts', import.meta.url))
+    ? await import('../../src/progress-index.ts') : undefined;
+  const index = module && new module.ProgressIndex(data);
+  const indexed = await checkpoint('indexed', count);
+  const report = (id: string) => index ? index.report(id, 'lb') : exerciseProgress(data, id, 'lb');
+  report(ids[0]);
+  report(ids[1]);
+  const two = await checkpoint('two', count);
+  for (const id of ids) report(id);
+  const browsed = await checkpoint('browsed', count);
+  // Use both owners after the final GC so neither can be elided.
+  assert.equal(report(ids[0]).selected?.id, ids[0]);
+  assert.deepEqual((await adapter.loadJournal()).issues, []);
+  return { fixtureOnly, loaded, indexed, two, browsed };
+}
+
+async function verifyExport(vault: MemoryVault) {
+  const fresh = await new LedgerRepository(vault).read({ fresh: true });
+  assert.equal(await vault.adapter.read('Rep Journal/Exports/rep-journal.csv'), toCsv(fresh));
+}
+
+async function bench(count: number) {
+  if (suite === 'memory') {
+    const stages = await profile(count);
+    return { count, ...stages, released: await checkpoint('released', count) };
+  }
+  const { vault, storage, ids, generated, disk: timings } = await fixture(count);
+  if (timings) return { count, storage, disk: timings };
+  // Storage runs replace this empty placeholder with the first timed load.
+  let data = generated ?? { exercises: [], workouts: [], issues: [] };
   let io = counters();
   const disk = vault.adapter;
   const { exists, read, write, process: change, stat } = disk;
@@ -161,7 +218,6 @@ async function bench(count: number) {
   });
   const startHeap = heap();
   observer.observe({ entryTypes: ['gc'] });
-  const ids = data.exercises.map(e => e.id);
   if (suite !== 'analytics') {
     let adapter = connect();
     for (let i = 0; i < repetitions; i++) {
@@ -193,8 +249,7 @@ async function bench(count: number) {
       await time('delete', () => adapter.editWorkout({ date, workoutId, change: { kind: 'remove', original: result.workout.sets[0] } }));
       await time('afterDelete', () => pending);
     }
-    const fresh = await new LedgerRepository(vault).read({ fresh: true });
-    assert.equal(await read('Rep Journal/Exports/rep-journal.csv'), toCsv(fresh));
+    await verifyExport(vault);
   }
   if (suite !== 'storage') {
     // The same harness is also copied to the pre-index revision by the CI comparison.

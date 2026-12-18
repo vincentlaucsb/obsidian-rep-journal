@@ -1,4 +1,5 @@
 import { mkdtemp, rm } from 'node:fs/promises';
+import type { RequestListener, Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
@@ -9,7 +10,7 @@ import { startStandalone } from './standalone-server.ts';
 
 // Serve real standalone assets. Intercept ledger reads so this measures UI,
 // report generation and transport separately from storage and vault scans.
-async function run(browser: Browser, origin: string, count: number, repetitions: number) {
+async function run(browser: Browser, server: Server, origin: string, count: number, repetitions: number) {
   const dominant = process.env.DOMINANT === '1';
   const data = generate(count, dominant);
   const today = data.workouts.at(-1)!.workout.date;
@@ -17,9 +18,16 @@ async function run(browser: Browser, origin: string, count: number, repetitions:
   const errors: string[] = [];
   page.on('pageerror', error => { errors.push(error.message); process.stderr.write(error.stack ?? error.message); });
   let requests = 0;
-  await page.route('**/api/journal*', route => route.fulfill({
-    json: { ...data, today, unit: 'lb', measurementSystem: 'imperial', starters: [], vaultKey: 'bench', datedPlans: [] },
-  }));
+  // Serve the large fixture over loopback. Sending 500k sets through
+  // route.fulfill as a single base64 devtools message can close Chromium.
+  const [handle] = server.listeners('request') as RequestListener[];
+  const serve: RequestListener = (request, response) => {
+    if (request.url?.split('?')[0] !== '/api/journal') return handle.call(server, request, response);
+    response.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    response.end(JSON.stringify({ ...data, today, unit: 'lb', measurementSystem: 'imperial', starters: [], vaultKey: 'bench', datedPlans: [] }));
+  };
+  server.off('request', handle);
+  server.on('request', serve);
   await page.route('**/api/workout-files*', route => route.fulfill({ json: { cursor: 0, paths: [] } }));
   await page.route('**/api/progress*', route => {
     requests++;
@@ -86,6 +94,8 @@ async function run(browser: Browser, origin: string, count: number, repetitions:
     return result;
   }, repetitions);
   await page.close();
+  server.off('request', serve);
+  server.on('request', handle);
   if (errors.length) throw new Error(errors.join(String.fromCharCode(10)));
   return { count, dominant, repetitions, requests, ...timings };
 }
@@ -97,7 +107,7 @@ try {
   try {
     const results = [];
     for (const count of (process.env.SIZES || '1000,10000,50000,100000').split(',').map(Number)) {
-      results.push(await run(browser, origin, count, Number(process.env.RUNS || 20)));
+      results.push(await run(browser, server, origin, count, Number(process.env.RUNS || 20)));
     }
     process.stdout.write(JSON.stringify({ browser: browser.version(), results }, null, 2) + '\n');
   } finally {

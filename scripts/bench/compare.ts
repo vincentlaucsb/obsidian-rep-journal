@@ -13,8 +13,14 @@ interface Report {
   }>;
 }
 
-function load(path: string): Report {
-  return JSON.parse(readFileSync(path, 'utf8')) as Report;
+interface MemoryReport {
+  node: string;
+  cpu: string;
+  results: Array<{ count: number } & Record<'fixtureOnly' | 'loaded' | 'indexed' | 'two' | 'browsed', { heapUsed: number }>>;
+}
+
+function load<T>(path: string): T {
+  return JSON.parse(readFileSync(path, 'utf8')) as T;
 }
 
 function delta(base: number, head: number): string {
@@ -24,8 +30,8 @@ function delta(base: number, head: number): string {
   return Math.abs(change) < 15 ? percentage : '**' + percentage + '**';
 }
 
-const before = load(process.argv[2]);
-const after = load(process.argv[3]);
+const before = load<Report>(process.argv[2]);
+const after = load<Report>(process.argv[3]);
 assert.equal(before.node, after.node);
 assert.equal(before.cpu, after.cpu);
 assert.equal(before.repetitions, after.repetitions);
@@ -55,5 +61,24 @@ for (const { count, storage: b } of after.results) {
   const a = before.results.find(r => r.count === count)!.storage;
   lines.push('| ' + [count, a.workoutBytes, b.workoutBytes, delta(a.workoutBytes, b.workoutBytes),
     a.workoutFiles + ' / ' + b.workoutFiles, a.withExport + ' / ' + b.withExport].join(' | ') + ' |');
+}
+if (process.argv[4] || process.argv[5]) {
+  const base = load<MemoryReport>(process.argv[4]);
+  const head = load<MemoryReport>(process.argv[5]);
+  for (const report of [base, head]) {
+    assert.equal(report.node, before.node);
+    assert.equal(report.cpu, before.cpu);
+  }
+  lines.push('', 'Retained JS heap above the in-memory vault after forced GC. Each stage includes the preceding stages.',
+    '', '| Sets | Stage | Before (MB) | After (MB) | Change |', '| ---: | --- | ---: | ---: | ---: |');
+  for (const b of head.results) {
+    const a = base.results.find(r => r.count === b.count);
+    assert(a);
+    for (const stage of ['loaded', 'indexed', 'two', 'browsed'] as const) {
+      const start = a[stage].heapUsed - a.fixtureOnly.heapUsed;
+      const end = b[stage].heapUsed - b.fixtureOnly.heapUsed;
+      lines.push('| ' + [b.count, stage, (start / 1e6).toFixed(2), (end / 1e6).toFixed(2), delta(start, end)].join(' | ') + ' |');
+    }
+  }
 }
 process.stdout.write(lines.join('\n') + '\n');
