@@ -1,9 +1,9 @@
-import { exactRepRecordIds, exactRepRecords, exerciseHistory, progressExercises, strengthTrend, weeklyVolume } from './analytics.ts';
+import { chronologicalRecords, exactRepRecordIds, exerciseHistory, progressExercises, strengthTrend, weeklyVolume, type ExerciseSession } from './analytics.ts';
 import { matchesExerciseName, pickerTags, starterExercises } from './catalog.ts';
 import { journalFolder } from './journal-paths.ts';
 import {
   changeWorkout, combineAliases, compareWorkouts, createWorkout, daySetIdMatches, describeSet, exerciseFrontmatter, isDate, isDistanceUnit, isElevationUnit, isId, isRecord, isUnit,
-  isSetCardio, isTimestamp, localDate, measurements, parseDuration, readExercise, setMeasurements,
+  equalWorkoutSet, isSetCardio, isTimestamp, localDate, measurements, parseDuration, readExercise, setMeasurements,
   tagGroups, validateSet, type DistanceUnit, type ElevationUnit, type Exercise, type ExerciseChoice, type ExerciseNote, type ExerciseTag,
   type LedgerData, type Measurement, type WeightUnit, type Workout, type WorkoutChange, type WorkoutFile, type WorkoutSet,
 } from './model.ts';
@@ -80,10 +80,16 @@ export function isWorkoutPlanPath(path: string, root = journalFolder): boolean {
 export function exerciseProgress(data: LedgerData, exerciseId: string | null, journalUnit: WeightUnit, system?: MeasurementSystem) {
   const exercises = progressExercises(data);
   const selected = exercises.find(({ id }) => id === exerciseId);
-  const { unit, trend, sessions } = progressHistory(data, selected, journalUnit);
+  const history = progressHistory(data, selected, journalUnit);
+  return { exercises, selected, tags: pickerTags(exercises), ...formatProgress(history, selected, system) };
+}
+
+export function formatProgress(
+  { unit, trend, sessions }: ReturnType<typeof progressHistory>, selected: ExerciseChoice | undefined, system?: MeasurementSystem,
+) {
   const units = displayUnits(system, selected);
   return {
-    exercises, selected, tags: pickerTags(exercises), unit, weeklyVolume: weeklyVolume(sessions, unit),
+    unit, weeklyVolume: weeklyVolume(sessions, unit),
     trend: trend.map(({ set, ...point }) => ({ ...point, set: describeSet(set, units) })),
     sessions: sessions.map(({ sets, estimatedMax, personalRecordIndices, ...session }) => {
       const recordsByIndex = personalRecordIndices.flatMap((index) => {
@@ -103,12 +109,8 @@ export function exerciseProgress(data: LedgerData, exerciseId: string | null, jo
 }
 
 export function progressHistory(data: LedgerData, exercise: ExerciseChoice | undefined, journalUnit: WeightUnit) {
-  const workouts = data.workouts.map(({ workout }) => workout);
+  const workouts = exercise ? data.workouts.map(({ workout }) => workout) : [];
   const history = exercise ? exerciseHistory(workouts, exercise.id) : [];
-  const records = exercise ? exactRepRecords(workouts, exercise.id) : undefined;
-  const unit = exercise?.weightUnit ?? journalUnit;
-  const trend = strengthTrend(history, unit);
-  const estimates = new Map(trend.map(({ sessionId, value, set }) => [sessionId, { value, set }]));
   const days = new Map<string, string[]>();
   for (const { id, date } of workouts) {
     const sessions = days.get(date) ?? [];
@@ -119,11 +121,27 @@ export function progressHistory(data: LedgerData, exercise: ExerciseChoice | und
     const sameDay = days.get(date) ?? [];
     return sameDay.length > 1 ? sameDay.indexOf(id) + 1 : undefined;
   };
+  return summarizeHistory(history, exercise?.weightUnit ?? journalUnit, sessionNumber);
+}
+
+// History runs newest first. Evaluate records in time order but retain set order within each session.
+export function summarizeHistory(
+  history: ExerciseSession[], unit: WeightUnit, sessionNumber: (date: string, id: string) => number | undefined,
+) {
+  function* oldestFirst() {
+    for (let i = history.length - 1; i >= 0; --i) {
+      const { workout, sets } = history[i];
+      yield { id: workout.id, sets };
+    }
+  }
+  const records = chronologicalRecords(oldestFirst());
+  const trend = strengthTrend(history, unit);
+  const estimates = new Map(trend.map(({ sessionId, value, set }) => [sessionId, { value, set }]));
   return {
     unit,
     trend: trend.map((point) => ({ ...point, number: sessionNumber(point.date, point.sessionId) })),
     sessions: history.map(({ workout: { id, date }, sets }) => {
-      const earned = records?.get(id);
+      const earned = records.get(id);
       const best = estimates.get(id);
       return {
         id, date, number: sessionNumber(date, id), sets,
@@ -244,7 +262,7 @@ export function prepareDaySet(data: Pick<LedgerData, 'exercises' | 'issues'>, in
 }
 
 function checkSetReplay(existing: WorkoutSet, set: WorkoutSet): void {
-  if (JSON.stringify({ ...existing, loggedAt: undefined }) !== JSON.stringify({ ...set, loggedAt: undefined })) {
+  if (!equalWorkoutSet({ ...existing, loggedAt: undefined }, { ...set, loggedAt: undefined })) {
     throw new Error('This set ID is already in use. Reopen the entry and try again.');
   }
 }
@@ -301,7 +319,7 @@ export function prepareWorkoutEdit(data: LedgerData, input: unknown, today: stri
   if (!original || !isRecord(change.original) || !isId(change.original.id)) throw new Error('Choose a logged set.');
   const originalSet = change.original;
   const before = original.workout.sets.find(({ id }) => id === originalSet.id);
-  if (!before || JSON.stringify(before) !== JSON.stringify(change.original)) throw new Error('This set changed or was removed. Refresh and try again.');
+  if (!before || !equalWorkoutSet(before, change.original)) throw new Error('This set changed or was removed. Refresh and try again.');
   if (change.kind === 'remove') return { date, original, change: { kind: 'remove', original: before } };
   if (change.kind !== 'edit' || !isRecord(change.values)) throw new Error('Enter the set measurements.');
   const set = { ...before };

@@ -1,0 +1,34 @@
+{
+  "browser": "158.0.8127.18",
+  "results": [
+    {
+      "count": 100000,
+      "dominant": true,
+      "repetitions": 20,
+      "requests": 0,
+      "startup": 794,
+      "markers": 240,
+      "sessions": 50,
+      "firstPicker": 28,
+      "firstExercise": 155,
+      "open": 12,
+      "openP95": 15,
+      "picker": 4,
+      "pickerP95": 5,
+      "exercise": 10,
+      "exerciseP95": 16,
+      "max": 8,
+      "maxP95": 98,
+      "point": 1,
+      "pointP95": 2,
+      "previous": 1,
+      "previousP95": 2,
+      "next": 1,
+      "nextP95": 2,
+      "year": 5,
+      "yearP95": 18,
+      "history": 1,
+      "historyP95": 2
+    }
+  ]
+}
