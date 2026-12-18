@@ -24,12 +24,12 @@ import { createWeeklySummary, type DrawWeeklyCardio } from './weekly-cardio.ts';
 import { mountWeeklyVolumeChart, type WeeklyVolumeMetric } from './weekly-volume-chart.ts';
 import { convertDistance, convertWeight, displayUnits, entryUnits, isMeasurementSystem, journalWeightUnit, type MeasurementSystem, type MeasurementUnits } from '../src/units.ts';
 
-type JournalData = LedgerData & { unreadable?: string[]; starters: ExerciseChoice[]; today: string; unit: WeightUnit; measurementSystem: MeasurementSystem; restTimerEnabled: boolean; vaultKey: string; datedPlans: DatedPlanNote[] };
+type JournalData = LedgerData & { unreadable?: string[]; unreadableMonths?: string[]; starters: ExerciseChoice[]; today: string; unit: WeightUnit; measurementSystem: MeasurementSystem; restTimerEnabled: boolean; vaultKey: string; datedPlans: DatedPlanNote[] };
 
 export interface JournalAdapter {
   mountSyncIndicator?(nav: HTMLElement): () => void;
   watchWorkoutFiles?(onChange: (paths: string[] | null) => Promise<void>): () => void;
-  readWorkoutFiles?(paths: string[] | null): Promise<{ files: WorkoutFile[]; unreadable: string[] }>;
+  readWorkoutFiles?(paths: string[] | null): Promise<{ files: WorkoutFile[]; unreadable: string[]; unreadableMonths?: string[] }>;
   watchSplits?(refresh: () => void): () => void;
   renderPlanMarkdown?: RenderPlanMarkdown;
   loadJournal(refreshCsv?: boolean, openToday?: (today: JournalData) => void): Promise<JournalData>;
@@ -1793,12 +1793,13 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
       const dateChanged = state.journal && journal.today !== journalData().today;
       const previousWorkouts = state.journal?.workouts;
       // A standalone directory reset can arrive during a sync write. Keep
-      // last-good references for incomplete legacy files, as on a path event.
+      // last-good references for incomplete months, as on a path event.
       // Manual refresh, the warning list and export validation use live data.
-      if (background && previousWorkouts && journal.unreadable?.length) {
+      if (background && previousWorkouts && (journal.unreadable?.length || journal.unreadableMonths?.length)) {
         const skipped = new Set(journal.unreadable);
+        const months = new Set(journal.unreadableMonths);
         const live = new Set(journal.workouts.map(file => file.workout.id));
-        const keep = previousWorkouts.filter(file => skipped.has(file.path) && !live.has(file.workout.id));
+        const keep = previousWorkouts.filter(file => (skipped.has(file.path) || months.has(file.workout.date.slice(0, 7))) && !live.has(file.workout.id));
         journal.workouts = journal.workouts.concat(keep).sort((a, b) => compareWorkouts(a.workout, b.workout));
       }
       const calendarChanged = updateCalendarWorkouts && (dateChanged || previousWorkouts?.length !== journal.workouts.length ||
@@ -1922,9 +1923,10 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
       if (!mounted) return;
       const { files, unreadable } = changed;
       const skipped = new Set(unreadable);
+      const months = new Set(changed.unreadableMonths);
       const previous = journalData().workouts;
       const requested = paths && new Set(paths);
-      const replaced = new Map(previous.filter(({ path }) => !skipped.has(path) && (!requested || requested.has(path)))
+      const replaced = new Map(previous.filter(({ path, workout }) => !skipped.has(path) && !months.has(workout.date.slice(0, 7)) && (!requested || requested.has(path)))
         .map(({ path, workout }) => [path, workout]));
       if (replaced.size === files.length && files.every(({ path, workout }) =>
         JSON.stringify(replaced.get(path)) === JSON.stringify(workout))) return;

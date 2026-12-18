@@ -1,56 +1,63 @@
 import { expect } from '@playwright/test';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { createWorkout, localDate, makeId, parseWorkout } from '../../src/model.ts';
+import { writeFile } from 'node:fs/promises';
+import { createWorkout, localDate, makeId, type WorkoutFile } from '../../src/model.ts';
+import { serializeWorkoutCsv } from '../../src/workout-csv.ts';
 import { startStandalone } from '../../scripts/standalone-server.ts';
 import { exerciseId, exerciseName, test } from './obsidian.ts';
+import { monthFile } from './workout-files.ts';
 
 for (const host of ['Obsidian', 'standalone'] as const) {
-  test(`reflects new and externally edited workout JSON in an open ${host} journal and preserves drafts`, async ({ obsidian: { page, vault } }) => {
+  test(`reflects new and externally edited workout CSV in an open ${host} journal and preserves drafts`, async ({ obsidian: { page, vault } }) => {
     const server = host === 'standalone' ? await startStandalone(vault, 0) : undefined;
     try {
       if (server) await page.goto(server.origin);
       else await page.getByLabel('Open workout log', { exact: true }).click();
       const journal = page.locator('.rep-journal-modern');
       const date = localDate();
-      const folder = join(vault, 'Rep Journal', 'Workouts');
+      const currentPath = monthFile(vault, date);
+      const files: WorkoutFile[] = [];
+      const save = async () => writeFile(currentPath, await serializeWorkoutCsv(files));
       if (!server) {
-        await page.evaluate(() => {
+        await page.evaluate((path) => {
           const vault = window.app.vault;
           const trigger = vault.trigger.bind(vault);
           // Exercise the raw watcher even when an unsupported file has no TFile create event.
           vault.trigger = (event: string, ...args: unknown[]) => {
             const file = args[0];
             if (event === 'create' && typeof file === 'object' && file && 'path' in file &&
-              String(file.path).endsWith('.json')) return;
-            if (event === 'raw' && file === 'Rep Journal/Workouts/incoming.json') document.body.dataset.workoutArrival = 'seen';
+              file.path === path) return;
+            if (event === 'raw' && file === path) document.body.dataset.workoutArrival = 'seen';
             trigger(event, ...args);
           };
-        });
+        }, 'Rep Journal/Workouts/' + date.slice(0, 7) + '.csv');
       }
-      async function writeSet(path: string, reps: number, append = false) {
-        const workout = append ? parseWorkout(await readFile(join(folder, path), 'utf8')) : createWorkout(date);
-        workout.sets.push({ id: makeId(), exerciseId, exerciseName, reps, warmup: false, load: { mode: 'weight', value: 57, unit: 'lb' } });
-        await writeFile(join(folder, path), JSON.stringify(workout));
+      async function writeSet(path: string, reps: number) {
+        let file = files.find(file => file.path === path);
+        if (!file) {
+          file = { path, workout: createWorkout(date) };
+          files.push(file);
+        }
+        file.workout.sets.push({ id: makeId(), exerciseId, exerciseName, reps, warmup: false, load: { mode: 'weight', value: 57, unit: 'lb' } });
+        await save();
       }
       await expect(journal.getByText('No sets logged for this day.')).toBeVisible();
-      await mkdir(join(folder, date.slice(0, 4)), { recursive: true });
-      await writeSet(`${date.slice(0, 4)}/${date}.json`, 12);
+      const existing = `${date.slice(0, 4)}/${date}.json`;
+      await writeSet(existing, 12);
+      if (!server) await expect(page.locator('body')).toHaveAttribute('data-workout-arrival', 'seen');
       await expect(journal.getByText('12 reps', { exact: true })).toBeVisible();
 
       await journal.getByRole('button', { name: `Log another set for ${exerciseName}` }).click();
       const reps = journal.getByLabel('Reps', { exact: true });
       await reps.fill('7');
       await writeSet('incoming.json', 14);
-      if (!server) await expect(page.locator('body')).toHaveAttribute('data-workout-arrival', 'seen');
       await expect(journal.locator('.session-reference').getByRole('listitem').filter({ hasText: '14 reps' })).toBeVisible();
       await expect(reps).toHaveValue('7');
       await expect(reps).toBeFocused();
 
-      const existing = `${date.slice(0, 4)}/${date}.json`;
-      const incomingPath = join(folder, 'incoming.json');
-      const incoming = await readFile(incomingPath);
-      await Promise.all([writeSet(existing, 15, true), writeFile(incomingPath, '{ incomplete')]);
+      // The sessions share a month. A separate partial arrival must not
+      // prevent the complete month from refreshing.
+      const partial = monthFile(vault, '2001-01');
+      await Promise.all([writeSet(existing, 15), writeFile(partial, 'incomplete')]);
       await expect(journal.locator('.session-reference').getByRole('listitem').filter({ hasText: '15 reps' })).toBeVisible();
       await expect(journal.locator('.session-reference').getByRole('listitem').filter({ hasText: '14 reps' })).toBeVisible();
       await expect(reps).toHaveValue('7');
@@ -60,9 +67,8 @@ for (const host of ['Obsidian', 'standalone'] as const) {
       await expect(journal.getByText('15 reps', { exact: true })).toBeVisible();
       await expect(journal.getByText('12 reps', { exact: true })).toBeVisible();
 
-      const recovered = parseWorkout(incoming.toString('utf8'));
-      recovered.sets[0].reps = 17;
-      await writeFile(incomingPath, JSON.stringify(recovered));
+      files[1].workout.sets[0].reps = 17;
+      await Promise.all([writeFile(partial, await serializeWorkoutCsv([])), save()]);
       await expect(journal.getByText('17 reps', { exact: true })).toBeVisible();
 
       await journal.getByRole('button', { name: 'Calendar', exact: true }).click();
@@ -77,7 +83,7 @@ for (const host of ['Obsidian', 'standalone'] as const) {
   });
 }
 
-test('warns about excluded JSON in a connected vault and clears the header icon when enabled', async ({ obsidian: { page } }) => {
+test('warns about excluded workout files in a connected vault and clears the header icon when enabled', async ({ obsidian: { page } }) => {
   await page.getByLabel('Open workout log', { exact: true }).click();
   const name = 'Workout JSON and CSV are excluded from Obsidian Sync';
   const icon = page.getByRole('button', { name });

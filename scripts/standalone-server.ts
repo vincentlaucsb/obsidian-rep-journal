@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
-import { existsSync, watch, type FSWatcher } from 'node:fs';
+import { watch, type FSWatcher } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { resolve } from 'node:path';
@@ -13,15 +13,15 @@ import { isWorkoutFilePath, journalFolder, journalSettingsFile, parseJournalSett
 import { exerciseProgress, workoutStarters } from '../src/journal-workflow.ts';
 import { errorMessage, isDate, isId, isRecord, isUnit, localDate, type WeightUnit } from '../src/model.ts';
 import { DatedPlanRepository, PlanPickerRepository } from '../src/repo/plan-repository.ts';
-import type { RecordRevisions } from '../src/repo/workout-snapshot.ts';
 import { weeklyCardioReport } from '../src/weekly-cardio.ts';
 import { LedgerRecordCache } from '../src/repo/record-cache.ts';
-import { formatPath, storageFile } from '../src/repo/partitions.ts';
+import { storageFile } from '../src/repo/partitions.ts';
 import { defaultMeasurementSystem, isMeasurementSystem, journalWeightUnit } from '../src/units.ts';
-import { listWorkoutFiles, readImportVault, readJournalFolder, readJournalSettingsBytes, resolveImportVaultRoot, updateJournalSettings } from './import-vault.ts';
+import { readMonthlyVault, readJournalFolder, readJournalSettingsBytes, resolveImportVaultRoot, updateJournalSettings } from './import-vault.ts';
+import { ensureMonthly } from './migrate.ts';
 import { svelteNotices, sveltePlugin } from './svelte-esbuild.ts';
 import {
-  addStandaloneStarter, editStandaloneExercise, editStandaloneWorkout, listStandaloneDatedPlans, listStandalonePlans, readStandalonePlan, readStandaloneRecords, readStandaloneWorkoutFiles, refreshStandaloneCsv, rememberStandaloneExercises, saveStandaloneExport,
+  addStandaloneStarter, editStandaloneExercise, editStandaloneWorkout, listStandaloneDatedPlans, listStandalonePlans, readStandalonePlan, readStandaloneRecords, refreshStandaloneCsv, rememberStandaloneExercises, saveStandaloneExport,
   saveStandaloneSet, standaloneSplits,
 } from './standalone-vault.ts';
 
@@ -80,7 +80,32 @@ export async function startStandalone(vault: string, port = 4317, unit: WeightUn
   }
   const loadMeasurementSystem = async () => (await loadDisplaySettings()).measurementSystem;
   const records = new LedgerRecordCache();
-  const store = { root, folder, records, read: (revisions?: RecordRevisions) => readImportVault(root, folder, revisions, records) };
+  let migrationError: string | undefined;
+  let opening: Promise<void> | undefined;
+  function openMonthly(): Promise<void> {
+    opening ??= ensureMonthly(root, folder)
+      .then(() => { migrationError = undefined; }, (error: unknown) => {
+        migrationError = 'Workout migration stopped. ' + errorMessage(error) + ' Repair the source files and reload the journal.';
+      })
+      .finally(() => { opening = undefined; });
+    return opening;
+  }
+  await openMonthly();
+  function unreadableMonths(issues: { code: string; path: string }[]): string[] {
+    const prefix = folder + '/Workouts/';
+    return issues.filter(issue => issue.code === 'VAULT_RECORD_UNREADABLE' &&
+      issue.path.startsWith(prefix) && /^\d{4}-\d{2}\.csv$/.test(issue.path.slice(prefix.length)))
+      .map(issue => issue.path.slice(prefix.length, -4));
+  }
+  async function read(date?: string) {
+    const vault = await readMonthlyVault(root, folder, records, date);
+    if (migrationError) {
+      vault.data.issues.unshift(migrationError);
+      vault.issues.unshift({ code: 'VAULT_RECORD_UNREADABLE', path: folder + '/Workouts', message: migrationError });
+    }
+    return vault;
+  }
+  const store = { root, folder, records, read };
   const plans = new DatedPlanRepository(folder);
   const planPicker = new PlanPickerRepository(folder);
   const splits = standaloneSplits(root, folder);
@@ -106,26 +131,13 @@ export async function startStandalone(vault: string, port = 4317, unit: WeightUn
     });
   });
   const workoutsFolder = `${folder}/Workouts`;
-  const workoutChanges = new Map<string, number>();
   let workoutCursor = 0;
-  let resetWorkoutCursor = 0;
   function invalidateJournal() {
-    resetWorkoutCursor = ++workoutCursor;
+    workoutCursor++;
   }
   function workoutChanged(relative: string) {
-    const path = `${workoutsFolder}/${relative}`;
-    if (!relative || /^\d{4}$/.test(relative) || storageFile(relative)) {
+    if (!relative || /^\d{4}$/.test(relative) || storageFile(relative) || isWorkoutFilePath(workoutsFolder + '/' + relative, folder)) {
       invalidateJournal();
-    } else if (isWorkoutFilePath(path, folder)) {
-      workoutChanges.delete(path);
-      workoutChanges.set(path, ++workoutCursor);
-      if (workoutChanges.size > 512) {
-        const oldest = workoutChanges.keys().next().value;
-        if (oldest !== undefined) {
-          resetWorkoutCursor = Math.max(resetWorkoutCursor, workoutChanges.get(oldest) ?? 0);
-          workoutChanges.delete(oldest);
-        }
-      }
     }
   }
 
@@ -187,16 +199,19 @@ export async function startStandalone(vault: string, port = 4317, unit: WeightUn
         return;
       }
       const input = await readJson(request);
+      if (migrationError && (url.pathname === '/api/workout-edits' || url.pathname === '/api/sets')) {
+        throw new Error(migrationError);
+      }
       if (url.pathname === '/api/workout-changes') {
         if (!isRecord(input) || (input.paths !== null && (!Array.isArray(input.paths) || !input.paths.every((path): path is string => typeof path === 'string')))) {
           throw new Error('Choose workout files.');
         }
-        const paths = input.paths ?? await listWorkoutFiles(root, folder);
-        if (input.paths === null && paths.some(storageFile)) {
-          const { data } = await store.read();
-          if (data.issues.length) throw new Error(data.issues[0]);
-          json(response, 200, { files: data.workouts, unreadable: [] });
-        } else json(response, 200, await readStandaloneWorkoutFiles(root, folder, paths));
+        const { data, issues } = await store.read();
+        const months = unreadableMonths(issues);
+        if (issues.length > months.length) throw new Error(data.issues[0]);
+        const requested = input.paths === null ? undefined : new Set(input.paths);
+        const files = requested ? data.workouts.filter(file => requested.has(file.path)) : data.workouts;
+        json(response, 200, { files, unreadable: [], unreadableMonths: months });
       } else if (url.pathname === '/api/splits') {
         json(response, 200, await splits.create(input));
       } else if (url.pathname === '/api/split-rotation') {
@@ -246,23 +261,18 @@ export async function startStandalone(vault: string, port = 4317, unit: WeightUn
     } else if (url.pathname === '/api/workout-files') {
       for (const start of watchers) start();
       const since = Number(url.searchParams.get('since'));
-      // Once migrated, a legacy JSON change can signal a sync conflict. Never
-      // merge it into a CSV snapshot via the legacy incremental endpoint.
-      const migrated = since < workoutCursor && existsSync(resolve(root, formatPath(folder)));
-      const paths = migrated || since < resetWorkoutCursor || since > workoutCursor ? null
-        : [...workoutChanges].filter(([, sequence]) => sequence > since).map(([path]) => path);
-      json(response, 200, { cursor: workoutCursor, paths });
+      // A month may contain many sessions. A legacy file can signal a sync conflict.
+      json(response, 200, { cursor: workoutCursor, paths: since === workoutCursor ? [] : null });
     } else if (url.pathname === '/api/journal' || url.pathname === '/api/journal/today') {
       const today = localDate();
       const preview = url.pathname === '/api/journal/today';
+      if (migrationError) await openMonthly();
       const [{ data, issues }, settings] = await Promise.all([
-        preview ? readImportVault(root, folder, undefined, records, today) : store.read(), loadDisplaySettings(),
+        read(preview ? today : undefined), loadDisplaySettings(),
       ]);
       if (!data.issues.length) rememberStandaloneExercises(store, data.exercises);
       const datedPlans = preview ? [] : await listStandaloneDatedPlans(root, folder, data, plans);
-      const unreadable = issues.filter(issue => issue.code === 'VAULT_RECORD_UNREADABLE' &&
-        isWorkoutFilePath(issue.path, folder)).map(issue => issue.path);
-      json(response, 200, { ...data, unreadable, datedPlans, starters: workoutStarters(data), today, unit: journalWeightUnit(settings.measurementSystem), ...settings, vaultKey });
+      json(response, 200, { ...data, unreadableMonths: unreadableMonths(issues), datedPlans, starters: workoutStarters(data), today, unit: journalWeightUnit(settings.measurementSystem), ...settings, vaultKey });
     } else if (url.pathname === '/api/records') {
       json(response, 200, await readStandaloneRecords(store));
     } else if (url.pathname === '/api/exports') {

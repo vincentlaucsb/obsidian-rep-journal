@@ -2,10 +2,11 @@ import { expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { stringify } from 'yaml';
-import { changeWorkout, createWorkout, exerciseFrontmatter, localDate, makeId, parseWorkout } from '../../src/model.ts';
+import { changeWorkout, createWorkout, exerciseFrontmatter, localDate, makeId } from '../../src/model.ts';
 import { startStandalone } from '../../scripts/standalone-server.ts';
-import { dayWorkoutPath, journalFolder, journalSettingsFile } from '../../src/journal-paths.ts';
+import { journalSettingsFile } from '../../src/journal-paths.ts';
 import { test } from './obsidian.ts';
+import { monthFile, readSession } from './workout-files.ts';
 
 test('displays preferred cardio units and edits recorded values in their original units', async ({ obsidian: { page, vault } }) => {
   const exerciseId = makeId();
@@ -41,7 +42,7 @@ test('displays preferred cardio units and edits recorded values in their origina
   await originalElevation.fill('0');
   await journal.getByRole('button', { name: 'Save set', exact: true }).click();
   await expect(journal.getByText('0 ft elevation gain', { exact: true })).toBeVisible();
-  const [updated] = parseWorkout(await readFile(join(vault, path), 'utf8')).sets;
+  const [updated] = (await readSession(vault, date, date + '.json')).sets;
   expect(updated.distance).toEqual(ride.sets[0].distance);
   expect(updated.elevationGain).toEqual({ value: 0, unit: 'm' });
 
@@ -53,8 +54,8 @@ test('displays preferred cardio units and edits recorded values in their origina
   await expect(journal.locator('.session-reference').first().getByRole('listitem').last()).toContainText('4.25 mi');
   await journal.getByRole('button', { name: '← Workout log', exact: true }).click();
   await expect(journal.getByText('4.25 mi', { exact: true })).toBeVisible();
-  expect(parseWorkout(await readFile(join(vault, path), 'utf8')).sets).toEqual([updated]);
-  const [logged] = parseWorkout(await readFile(join(vault, dayWorkoutPath(journalFolder, date)), 'utf8')).sets;
+  expect((await readSession(vault, date, date + '.json')).sets).toEqual([updated]);
+  const [logged] = (await readSession(vault, date)).sets;
   expect(logged.distance).toEqual({ value: 4.251, unit: 'mi' });
   expect(logged).not.toHaveProperty('elevationGain');
 });
@@ -86,6 +87,8 @@ ${frontmatter}---
   await page.getByLabel('Open workout log', { exact: true }).click();
   const journal = page.locator('.rep-journal-modern');
   await expect(journal.getByText('41 ft elevation gain', { exact: true })).toBeVisible();
+  const migrated = await readFile(monthFile(vault, date), 'utf8');
+  expect(await readSession(vault, date, date + '.json')).toEqual(ride);
   const settingsButton = page.locator('.clickable-icon:has(.lucide-settings)').filter({ visible: true });
   const [settings] = await Promise.all([page.context().waitForEvent('page'), settingsButton.click()]);
   await settings.getByText('Rep Journal', { exact: true }).click();
@@ -96,7 +99,7 @@ ${frontmatter}---
   await expect(journal.getByText('36.34 kg', { exact: true })).toBeVisible();
   await expect(journal.getByText('13 m elevation gain', { exact: true })).toBeVisible();
   await expect(journal.getByText('1986.83 m', { exact: true })).toBeVisible();
-  expect(await readFile(join(vault, path), 'utf8')).toBe(original);
+  expect(await readFile(monthFile(vault, date), 'utf8')).toBe(migrated);
 
   await journal.getByRole('button', { name: `Log another set for ${exerciseName}`, exact: true }).click();
   const kg = journal.getByLabel('Weight (kg)', { exact: true });
@@ -108,7 +111,7 @@ ${frontmatter}---
   await addKg.click();
   await expect(kg).toHaveValue('47.01');
   await journal.getByRole('button', { name: '← Workout log', exact: true }).click();
-  expect(await readFile(join(vault, path), 'utf8')).toBe(original);
+  expect(await readFile(monthFile(vault, date), 'utf8')).toBe(migrated);
 
   const { server, origin } = await startStandalone(vault, 0);
   try {

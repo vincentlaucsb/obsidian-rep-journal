@@ -6,7 +6,8 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import timers from 'node:timers/promises';
 import { stringify } from 'yaml';
-import { readImportVault, writeAutomaticCsv } from '../scripts/import-vault.ts';
+import { readImportVault, readMonthlyVault, writeAutomaticCsv } from '../scripts/import-vault.ts';
+import { ensureMonthly } from '../scripts/migrate.ts';
 import { startStandalone } from '../scripts/standalone-server.ts';
 import { editStandaloneWorkout, listStandalonePlans, refreshStandaloneCsv, saveStandaloneSet, type StandaloneVault } from '../scripts/standalone-vault.ts';
 import { automaticCsvLockTarget, withDesktopAutomaticCsvLock } from '../src/desktop-journal-settings.ts';
@@ -14,6 +15,8 @@ import { toCsv } from '../src/exports.ts';
 import { journalSettingsFile } from '../src/journal-paths.ts';
 import { changeWorkout, createWorkout, exerciseFrontmatter, localDate, makeDaySetId, makeId, type LedgerData, type WorkoutFile, type WorkoutSet } from '../src/model.ts';
 import { PlanPickerRepository } from '../src/repo/plan-repository.ts';
+import { LedgerRecordCache } from '../src/repo/record-cache.ts';
+import { serializeWorkoutCsv } from '../src/workout-csv.ts';
 
 const folder = 'Training/Strength';
 const exercise = { id: makeId(), name: 'Bench Press', aliases: ['Bench'], equipment: '', loadMode: 'weight', unit: 'lb', archived: false } as const;
@@ -31,12 +34,12 @@ async function testVault(context: TestContext) {
   const writeExercise = (archived: boolean) => writeFile(exercisePath,
     `---\n${stringify(exerciseFrontmatter({ ...exercise, aliases: [...exercise.aliases], archived }))}---\n`);
   await writeExercise(false);
+  await writeFile(join(root, journalSettingsFile), JSON.stringify({ journalFolder: folder }));
   return { root, writeExercise };
 }
 
 void test('standalone opens an empty day and commits while history and the shared CSV lock are held', { timeout: 12000 }, async (context) => {
   const { root } = await testVault(context);
-  await writeFile(join(root, journalSettingsFile), JSON.stringify({ journalFolder: folder }));
   const chosen = `${folder}/Exercises/Bench Press.md`;
   for (let index = 0; index < 12; index++) {
     const note = { ...exercise, id: makeId(), name: `Exercise ${index}`, aliases: [] };
@@ -44,13 +47,15 @@ void test('standalone opens an empty day and commits while history and the share
   }
   const date = localDate();
   const historicalDirectory = `${folder}/Workouts/2001`;
-  const historicalPath = `${historicalDirectory}/2001-01-01.json`;
+  const historicalPath = `${folder}/Workouts/2001-01.csv`;
+  const marker = `${folder}/Workouts/format.rj`;
+  const currentPath = `${folder}/Workouts/${date.slice(0, 7)}.csv`;
   const dayPath = `${folder}/Workouts/${date.slice(0, 4)}/${date}-day.json`;
   const historical = changeWorkout(createWorkout('2001-01-01'), { kind: 'add', set: {
     id: makeId(), exerciseId: exercise.id, exerciseName: exercise.name, reps: 5, load: { mode: 'weight', value: 75, unit: 'lb' }, warmup: false,
   } });
   await mkdir(join(root, historicalDirectory), { recursive: true });
-  await writeFile(join(root, historicalPath), JSON.stringify(historical));
+  await writeFile(join(root, historicalDirectory, '2001-01-01.json'), JSON.stringify(historical));
   const csvPath = join(root, folder, 'Exports/rep-journal.csv');
   const previous = await readImportVault(root, folder);
   await writeAutomaticCsv(previous);
@@ -70,6 +75,8 @@ void test('standalone opens an empty day and commits while history and the share
     await writeAutomaticCsv(previous);
   });
   await enteredOtherHost.promise;
+  const { server, origin } = await startStandalone(root, 0);
+  const previousMonth = await readFile(join(root, historicalPath), 'utf8');
   const bodies: string[] = [];
   const metadata: string[] = [];
   const normalized = (path: unknown) => String(path).replace(/\\/g, '/');
@@ -77,6 +84,10 @@ void test('standalone opens an empty day and commits while history and the share
   const reads = context.mock.method(fs, 'readFile', new Proxy(readFile, { apply(target, receiver, args: Parameters<typeof readFile>) {
     const path = normalized(args[0]);
     if (path.includes('/Exercises/') || path.includes('/Workouts/')) bodies.push(path);
+    if (path.endsWith(`/${historicalPath}`)) {
+      enteredHistory.open();
+      return releaseHistory.promise.then(() => Reflect.apply(target, receiver, args));
+    }
     return Reflect.apply(target, receiver, args);
   } }));
   const stats = context.mock.method(fs, 'lstat', new Proxy(lstat, { apply(target, receiver, args: Parameters<typeof lstat>) {
@@ -86,15 +97,11 @@ void test('standalone opens an empty day and commits while history and the share
   const lists = context.mock.method(fs, 'readdir', new Proxy(readdir, { apply(target, receiver, args: Parameters<typeof readdir>) {
     const path = normalized(args[0]);
     metadata.push(path);
-    if (path.endsWith(`/${historicalDirectory}`)) {
-      enteredHistory.open();
-      return releaseHistory.promise.then(() => Reflect.apply(target, receiver, args));
-    }
     return Reflect.apply(target, receiver, args);
   } }));
   syncBuiltinESMExports();
-  const { server, origin } = await startStandalone(root, 0);
   try {
+    assert.equal(await actualRead(join(root, folder, 'Workouts-legacy-v1/2001/2001-01-01.json'), 'utf8'), JSON.stringify(historical));
     const fullJournal = fetch(`${origin}/api/journal`, { signal: AbortSignal.timeout(6000) });
     void fullJournal.catch(() => undefined);
     await enteredHistory.promise;
@@ -120,8 +127,8 @@ void test('standalone opens an empty day and commits while history and the share
       last = await response.json() as WorkoutFile;
       assert.equal(last.path, dayPath);
       assert.equal(last.workout.sets.length, count);
-      assert.deepEqual(bodies.map((path) => path.slice(path.lastIndexOf(`/${folder}/`) + 1)), count === 1 ? [chosen] : [chosen, dayPath]);
-      assert.ok(metadata.every((path) => !path.includes('/2001') && (!path.includes('/Exercises/') || path.endsWith(`/${chosen}`))));
+      assert.deepEqual(bodies.map((path) => path.slice(path.lastIndexOf(`/${folder}/`) + 1)), count === 1 ? [chosen, marker] : [chosen, marker, currentPath]);
+      assert.ok(metadata.every((path) => !path.endsWith(historicalPath) && (!path.includes('/Exercises/') || path.endsWith(`/${chosen}`))));
       if (count === 1) firstMetadata = metadata.length;
       if (count === 10) assert.equal(metadata.length, firstMetadata);
     }
@@ -149,7 +156,7 @@ void test('standalone opens an empty day and commits while history and the share
     assert.equal(newSet.status, 200);
     assert.equal((await post('exports', { format: 'automatic-csv' })).status, 400);
     assert.equal(await actualRead(csvPath, 'utf8'), expected);
-    await writeFile(join(root, historicalPath), JSON.stringify(historical).replace('"value":75', '"value":95'));
+    await writeFile(join(root, historicalPath), previousMonth.replace(',75,lb,', ',95,lb,'));
     assert.equal((await post('exports', { format: 'automatic-csv' })).status, 200);
     assert.equal(await actualRead(csvPath, 'utf8'), toCsv((await readImportVault(root, folder)).data));
   } finally {
@@ -218,23 +225,25 @@ void test('standalone plan picker reads only changed or previously unavailable c
   assert.deepEqual(reads.filter((path) => path === unrelated), []);
 });
 
-void test('standalone workout changes reuse the validated ledger and refresh when outside files change', async (context) => {
+void test('standalone workout changes revalidate monthly CSV under the export lock after outside edits', async (context) => {
   const { root, writeExercise } = await testVault(context);
   const date = '2026-10-01';
   const set: WorkoutSet = { id: makeId(), exerciseId: exercise.id, exerciseName: exercise.name, reps: 5,
     load: { mode: 'weight', value: 60, unit: 'lb' }, warmup: false };
   const historical = changeWorkout(createWorkout('2026-09-30'), { kind: 'add', set });
-  const historicalPath = join(root, folder, 'Workouts/2026-09-30.json');
+  const historicalPath = join(root, folder, 'Workouts/2026-09.csv');
   const csvPath = join(root, folder, 'Exports/rep-journal.csv');
-  await mkdir(dirname(historicalPath));
-  await writeFile(historicalPath, JSON.stringify(historical));
+  await ensureMonthly(root, folder);
+  const month = (reps: number) => serializeWorkoutCsv([{ path: '2026-09-30.json', workout: { ...historical, sets: [{ ...set, reps }] } }]);
+  await writeFile(historicalPath, await month(5));
+  const records = new LedgerRecordCache();
   let reads = 0;
   let outside: (() => Promise<void>) | undefined;
   const store: StandaloneVault = {
-    root,
-    async read(revisions) {
+    root, records,
+    async read() {
       reads++;
-      const vault = await readImportVault(root, folder, revisions);
+      const vault = await readMonthlyVault(root, folder, records);
       const change = outside;
       outside = undefined;
       await change?.();
@@ -246,32 +255,32 @@ void test('standalone workout changes reuse the validated ledger and refresh whe
   const saved = await saveStandaloneSet(store, {
     date, selectedDate: true, workoutId: null, exerciseId: exercise.id, setId: makeId(), values: { weight: 65, reps: 6 },
   }, 'lb', report);
-  assert.equal(reads, 1);
+  assert.equal(reads, 2);
   assert.equal(await readFile(csvPath, 'utf8'), toCsv((await readImportVault(root, folder)).data));
 
   const edit = (original: string, value: string) => editStandaloneWorkout(store, {
     date, workoutId: saved.workout.id, change: { kind: 'notes', original, value },
   }, date, report);
   await edit('', 'First');
-  assert.equal(reads, 2);
-  outside = () => writeFile(historicalPath, JSON.stringify({ ...historical, sets: [{ ...set, reps: 7 }] }));
-  await edit('First', 'Second');
   assert.equal(reads, 4);
+  outside = async () => writeFile(historicalPath, await month(7));
+  await edit('First', 'Second');
+  assert.equal(reads, 6);
   assert.deepEqual(errors, []);
   const complete = await readFile(csvPath, 'utf8');
   assert.match(complete, /,7,"weight",60,"lb",/);
   assert.equal(complete, toCsv((await readImportVault(root, folder)).data));
 
-  const corrupt = join(root, folder, 'Workouts/broken.json');
+  const corrupt = join(root, folder, 'Workouts/2025-05.csv');
   outside = () => writeFile(corrupt, '{');
   await edit('Second', 'Third');
-  assert.equal(reads, 6);
-  assert.match(errors[0], /broken\.json/);
+  assert.equal(reads, 8);
+  assert.match(errors[0], /2025-05\.csv/);
   assert.equal(await readFile(csvPath, 'utf8'), complete);
   await rm(corrupt);
   await writeExercise(true);
   await refreshStandaloneCsv(store);
-  assert.equal(reads, 7);
+  assert.equal(reads, 9);
   assert.equal(await readFile(csvPath, 'utf8'), toCsv((await readImportVault(root, folder)).data));
 });
 
@@ -281,10 +290,10 @@ void test('standalone replacement retries sharing errors and checks the original
   const set: WorkoutSet = { id: makeId(), exerciseId: exercise.id, exerciseName: exercise.name, reps: 5,
     load: { mode: 'weight', value: 60, unit: 'lb' }, warmup: false };
   const workout = changeWorkout(createWorkout(date), { kind: 'add', set });
-  const path = join(root, folder, 'Workouts', `${date}.json`);
-  await mkdir(dirname(path));
-  await writeFile(path, JSON.stringify(workout));
-  const store = { root, read: () => readImportVault(root, folder) };
+  const path = join(root, folder, 'Workouts', '2026-10.csv');
+  await ensureMonthly(root, folder);
+  await writeFile(path, await serializeWorkoutCsv([{ path: `${date}.json`, workout }]));
+  const store = { root, read: () => readMonthlyVault(root, folder) };
   await refreshStandaloneCsv(store);
   const workoutPath = await realpath(path);
   const csvPath = await realpath(join(root, folder, 'Exports', 'rep-journal.csv'));
@@ -296,7 +305,7 @@ void test('standalone replacement retries sharing errors and checks the original
   const actualRename = rename;
   const attempts = new Map<string, number>();
   let onRename: typeof rename = async (source, target) => {
-    const file = String(target);
+    const file = await realpath(String(target));
     const count = attempts.get(file) ?? 0;
     attempts.set(file, count + 1);
     if (count === 0) throw sharingError;
@@ -320,13 +329,13 @@ void test('standalone replacement retries sharing errors and checks the original
     });
     syncBuiltinESMExports();
     const outside = { ...workout, sets: [{ ...set, reps: 7 }] };
-    const outsideText = JSON.stringify(outside);
+    const outsideText = await serializeWorkoutCsv([{ path: `${date}.json`, workout: outside }]);
     onRename = async (_source, target) => {
       await writeFile(target, outsideText);
       throw sharingError;
     };
     renameMock.mock.resetCalls();
-    await assert.rejects(edit(saved.workout.sets[0], 8), /The file changed\. Refresh and try again\./);
+    await assert.rejects(edit(saved.workout.sets[0], 8), /changed/);
     assert.equal(renameMock.mock.callCount(), 1);
     assert.equal(await readFile(workoutPath, 'utf8'), outsideText);
 
@@ -338,7 +347,7 @@ void test('standalone replacement retries sharing errors and checks the original
     assert.equal(retryDelays.reduce((total, delay) => total + delay, 0), 2060);
     assert.equal(await readFile(workoutPath, 'utf8'), outsideText);
     assert.equal(await readFile(csvPath, 'utf8'), csv);
-    assert.deepEqual(await readdir(dirname(workoutPath)), [basename(workoutPath)]);
+    assert.deepEqual((await readdir(dirname(workoutPath))).sort(), [basename(workoutPath), 'format.rj']);
     assert.deepEqual(await readdir(dirname(csvPath)), [basename(csvPath)]);
   } finally {
     context.mock.restoreAll();

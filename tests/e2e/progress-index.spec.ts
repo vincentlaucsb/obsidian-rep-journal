@@ -3,7 +3,9 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { startStandalone } from '../../scripts/standalone-server.ts';
 import { createWorkout, localDate, makeId } from '../../src/model.ts';
+import { serializeWorkoutCsv } from '../../src/workout-csv.ts';
 import { exerciseId, exerciseName, test } from './obsidian.ts';
+import { monthFile, readMonth } from './workout-files.ts';
 
 test('Progress uses the loaded ledger, lazy history and exact chart selection at phone width', async ({ obsidian: { page, vault } }) => {
   const folder = join(vault, 'Rep Journal', 'Workouts');
@@ -62,8 +64,10 @@ test('Progress uses the loaded ledger, lazy history and exact chart selection at
     await expect(plot.locator('.is-selected')).toHaveCount(1);
     const detail = page.locator('.strength-chart-detail');
     await expect(detail).toContainText('100 lb');
-    workouts[0].sets[0].load = { mode: 'weight', value: 200, unit: 'lb' };
-    await save(0);
+    const files = await readMonth(vault, today);
+    const latest = files.find(file => file.workout.id === workouts[0].id)!;
+    latest.workout.sets[0].load = { mode: 'weight', value: 200, unit: 'lb' };
+    await writeFile(monthFile(vault, today), await serializeWorkoutCsv(files));
     await expect(detail).toContainText('200 lb');
     await expect(history.first().locator('li')).toContainText('200 lb');
     expect(errors).toEqual([]);

@@ -3,8 +3,10 @@ import { readFile, stat, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { toCsv } from '../../src/exports.ts';
 import { readImportVault } from '../../scripts/import-vault.ts';
-import { changeWorkout, createWorkout, localDate, makeId, parseWorkout } from '../../src/model.ts';
+import { changeWorkout, createWorkout, localDate, makeId } from '../../src/model.ts';
+import { serializeWorkoutCsv } from '../../src/workout-csv.ts';
 import { exerciseId, exerciseName, test } from './obsidian.ts';
+import { readSession } from './workout-files.ts';
 
 for (const androidStorage of [false, true]) {
   test.describe(androidStorage ? 'Android storage' : 'Desktop storage', () => {
@@ -17,37 +19,32 @@ for (const androidStorage of [false, true]) {
 
 async function checkDailyLogging({ page, vault }: { page: Page; vault: string }, androidStorage: boolean) {
   const folder = 'Rep Journal/Workouts';
-  const historicalFolder = folder + '/2001';
-  const historicalPath = historicalFolder + '/2001-01-01.json';
+  const historicalPath = folder + '/2001-01.csv';
   const day = localDate();
   const workout = (date: string, value: number) => changeWorkout(createWorkout(date), { kind: 'add', set: {
     id: makeId(), exerciseId, exerciseName, reps: 5, load: { mode: 'weight', unit: 'lb', value }, warmup: false,
   } });
-  await page.evaluate(async ({ folder, historicalFolder, historicalPath, old, androidStorage }) => {
+  const old = await serializeWorkoutCsv([{ path: '2001/2001-01-01.json', workout: workout('2001-01-01', 65) }]);
+  await page.evaluate(async ({ folder, historicalPath, old, androidStorage }) => {
     const vault = window.app.vault;
     await vault.createFolder(folder);
-    await vault.createFolder(historicalFolder);
-    await vault.create(historicalPath, JSON.stringify(old));
+    await vault.create(historicalPath, old);
+    await vault.create(folder + '/format.rj', '{"version":1,"months":["2001-01"]}');
     const hold = () => {
       document.body.dataset.blockedHistory = document.body.dataset.holdHistory;
       return new Promise<void>((resolve) => window.addEventListener('release-history', () => resolve(), { once: true }));
     };
-    const list = vault.adapter.list.bind(vault.adapter);
-    vault.adapter.list = async (path) => {
-      if (path === historicalFolder && document.body.dataset.holdHistory === 'open') await hold();
-      return list(path);
-    };
     if (androidStorage) {
-      const read = vault.adapter.read.bind(vault.adapter);
-      vault.adapter.read = async (path) => {
-        if (path === historicalPath && document.body.dataset.holdHistory === 'save') await hold();
+      const read = vault.adapter.readBinary.bind(vault.adapter);
+      vault.adapter.readBinary = async (path) => {
+        if (path === historicalPath && document.body.dataset.holdHistory) await hold();
         return read(path);
       };
     } else {
       const fs = window.process.getBuiltinModule('node:fs/promises');
       fs.lstat = new Proxy(fs.lstat, {
         apply(lstat, receiver: unknown, args: Parameters<typeof fs.lstat>) {
-          if (String(args[0]).split('\\').join('/').endsWith('/' + historicalPath) && document.body.dataset.holdHistory === 'save') {
+          if (String(args[0]).split('\\').join('/').endsWith('/' + historicalPath) && document.body.dataset.holdHistory) {
             return hold().then(() => lstat.apply(receiver, args));
           }
           return lstat.apply(receiver, args);
@@ -55,7 +52,7 @@ async function checkDailyLogging({ page, vault }: { page: Page; vault: string },
       });
     }
     document.body.dataset.holdHistory = 'open';
-  }, { folder, historicalFolder, historicalPath, old: workout('2001-01-01', 65), androidStorage });
+  }, { folder, historicalPath, old, androidStorage });
   const release = () => page.evaluate(() => {
     delete document.body.dataset.holdHistory;
     delete document.body.dataset.blockedHistory;
@@ -90,7 +87,7 @@ async function checkDailyLogging({ page, vault }: { page: Page; vault: string },
 
   const daily = (await readImportVault(vault)).data.workouts.filter(({ workout }) => workout.date === day);
   expect(daily).toHaveLength(1);
-  const currentPath = daily[0].path;
+  const currentPath = `${folder}/${day.slice(0, 7)}.csv`;
   const values = Array.from({ length: 10 }, (_, index) => 76 + index);
   expect(daily[0].workout.sets).toMatchObject(values.map(value => ({ reps: 5, load: { value } })));
   expect(await csv()).not.toContain('85,"lb"');
@@ -114,7 +111,7 @@ async function checkDailyLogging({ page, vault }: { page: Page; vault: string },
   const path = join(vault, currentPath);
   const before = await stat(path, { bigint: true });
   const previous = await readFile(path, 'utf8');
-  const external = previous.replace('"value": 85', '"value": 86');
+  const external = previous.replace(',weight,85,lb,', ',weight,86,lb,');
   expect(external).not.toBe(previous);
   await writeFile(path, external);
   await utimes(path, Number(before.atimeMs) / 1000, mtime / 1000);
@@ -124,7 +121,7 @@ async function checkDailyLogging({ page, vault }: { page: Page; vault: string },
   await page.evaluate(() => { document.body.dataset.holdHistory = 'save'; });
   await journal.getByRole('button', { name: 'Log set', exact: true }).click();
   await expect(journal.getByText(/Set logged.*7 reps/)).toBeVisible();
-  const revised = parseWorkout(await readFile(path, 'utf8'));
+  const revised = await readSession(vault, day);
   expect(revised.sets).toHaveLength(11);
   expect(revised.sets[9]).toMatchObject({ load: { value: 86 } });
   await expect(page.locator('body')).toHaveAttribute('data-blocked-history', 'save');

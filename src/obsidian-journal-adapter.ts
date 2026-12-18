@@ -20,7 +20,7 @@ import { weeklyCardioReport } from './weekly-cardio.ts';
 type JournalVault = Pick<Vault, 'getMarkdownFiles' | 'getFolderByPath' | 'getFileByPath' | 'cachedRead'> & Partial<Pick<Vault, 'create'>> & {
   adapter: Pick<Vault['adapter'], 'read'> & Partial<Pick<Vault['adapter'], 'exists' | 'list' | 'mkdir' | 'process' | 'stat' | 'write'>>;
 };
-type JournalRepository = Pick<LedgerRepository, 'root' | 'read' | 'readExercises' | 'readOpenExercise' | 'readAutomaticSessions' | 'appendOpenWorkout' | 'readWorkoutFiles' | 'readWorkoutSnapshot' | 'saveWorkout' | 'saveDaySet' | 'saveExercise' | 'saveStarter' |
+type JournalRepository = Pick<LedgerRepository, 'root' | 'read' | 'readExercises' | 'readOpenExercise' | 'readAutomaticSessions' | 'appendOpenWorkout' | 'readWorkoutFiles' | 'saveWorkout' | 'saveDaySet' | 'saveExercise' | 'saveStarter' |
   'writeExport' | 'refreshAutomaticCsv'>;
 
 export function createObsidianJournalAdapter(
@@ -160,7 +160,7 @@ export function createObsidianJournalAdapter(
     const exercise = data.exercises.find(({ id }) => id === request.exerciseId);
     if (!target || !exercise) return;
     const started = event;
-    const workouts = request.automaticSession ? await repository.readAutomaticSessions(data, request.date) : [target];
+    const workouts = request.automaticSession ? await repository.readAutomaticSessions(request.date) : [target];
     const live = await repository.readOpenExercise(data.exercises, exercise);
     if (!live || [...changes].some(([path, changed]) =>
       (path !== exercise.path && path.startsWith(repository.root + '/Exercises/')) ||
@@ -276,27 +276,27 @@ export function createObsidianJournalAdapter(
           if (saved) return saved;
         }
         const accept = beginScan();
-        const snapshot = await repository.readWorkoutSnapshot();
-        accept(snapshot.data);
-        const prepared = prepareLogSet(snapshot.data, request, unit, system, now);
-        if ('replay' in prepared) return workoutSaveResult(snapshot.data, prepared.replay);
+        const data = await repository.read();
+        accept(data);
+        const prepared = prepareLogSet(data, request, unit, system, now);
+        if ('replay' in prepared) return workoutSaveResult(data, prepared.replay);
         const saved = await repository.saveWorkout(request.date, { kind: 'add', set: prepared.set }, prepared.original);
-        rememberSave(snapshot.data, saved);
-        void updateAutomaticCsv({ snapshot, saved });
-        return workoutSaveResult(snapshot.data, saved, prepared.set.id);
+        rememberSave(data, saved);
+        void updateAutomaticCsv('cached');
+        return workoutSaveResult(data, saved, prepared.set.id);
       });
     },
     editWorkout(input) {
       return write(async () => {
         const accept = beginScan();
-        const snapshot = await repository.readWorkoutSnapshot();
-        accept(snapshot.data);
-        const prepared = prepareWorkoutEdit(snapshot.data, input, localDate(), await measurementSystem());
-        if ('replay' in prepared) return workoutSaveResult(snapshot.data, prepared.replay);
+        const data = await repository.read();
+        accept(data);
+        const prepared = prepareWorkoutEdit(data, input, localDate(), await measurementSystem());
+        if ('replay' in prepared) return workoutSaveResult(data, prepared.replay);
         const saved = await repository.saveWorkout(prepared.date, prepared.change, prepared.original, prepared.newWorkoutId);
-        rememberSave(snapshot.data, saved);
-        void updateAutomaticCsv({ snapshot, saved });
-        return workoutSaveResult(snapshot.data, saved);
+        rememberSave(data, saved);
+        void updateAutomaticCsv('cached');
+        return workoutSaveResult(data, saved);
       });
     },
     saveExercise(input, unit) {

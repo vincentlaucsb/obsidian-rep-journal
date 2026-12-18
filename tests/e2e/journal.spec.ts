@@ -3,8 +3,9 @@ import { mkdir, readFile, readdir, stat, utimes, writeFile } from 'node:fs/promi
 import { join } from 'node:path';
 import { startStandalone } from '../../scripts/standalone-server.ts';
 import { journalSettingsFile } from '../../src/journal-paths.ts';
-import { createWorkout, localDate, makeId, parseWorkout } from '../../src/model.ts';
+import { createWorkout, localDate, makeId } from '../../src/model.ts';
 import { exerciseId, exerciseName, test } from './obsidian.ts';
+import { monthFile, readMonth, readSession } from './workout-files.ts';
 
 declare global {
   interface Window {
@@ -159,8 +160,7 @@ test('shows the matching daily sets and celebrates exact-rep improvements in Obs
   });
   const workoutFolder = join(vault, 'Rep Journal', 'Workouts', '2026');
   await mkdir(workoutFolder, { recursive: true });
-  const baselineFile = join(workoutFolder, previousDay + '.json');
-  await writeFile(baselineFile, JSON.stringify(baseline, null, 2));
+  await writeFile(join(workoutFolder, previousDay + '.json'), JSON.stringify(baseline, null, 2));
   await page.clock.setFixedTime(new Date(2026, 10, 26, 12));
   await page.getByLabel('Open workout log', { exact: true }).click();
   const journal = page.locator('.rep-journal-modern');
@@ -218,9 +218,10 @@ test('shows the matching daily sets and celebrates exact-rep improvements in Obs
     if (width === 720) expect(layout.actionsBesideTitle).toBe(true);
     expect(layout).toMatchObject({ fieldsBelowHeader: true, historyBelowSubmit: true, horizontalOverflow: 0 });
   }
+  const baselineFile = monthFile(vault, previousDay);
   const original = await readFile(baselineFile, 'utf8');
   const revision = await stat(baselineFile);
-  const replacement = original.replace('"value": 15', '"value": 25');
+  const replacement = original.replace(',weight,15,lb,', ',weight,25,lb,');
   expect(replacement).not.toBe(original);
   expect(replacement).toHaveLength(original.length);
   await writeFile(baselineFile, replacement);
@@ -339,7 +340,7 @@ test('logs sets hours apart on one day and navigates by date', async ({ obsidian
   await expect(journal.getByRole('heading', { name: 'Today’s sets', exact: true })).toBeVisible();
   await button('← Workout log').click();
   await expect(rows).toHaveCount(2);
-  expect((await readdir(folder)).filter(path => path.startsWith(day))).toHaveLength(1);
+  expect((await readMonth(vault, day)).filter(file => file.workout.date === day)).toHaveLength(1);
   await expect(journal.getByRole('combobox')).toHaveCount(0);
 
   await button('Previous workout day').click();
@@ -364,11 +365,11 @@ test('logs sets hours apart on one day and navigates by date', async ({ obsidian
   await expect(journal.locator('.calendar-day')).toHaveCount(0);
 });
 
-test('edits legacy sets and notes in their original files from one workout day', async ({ obsidian: { page, vault } }) => {
+test('migrates multiple sessions on one day and edits each without changing its backup', async ({ obsidian: { page, vault } }) => {
   const date = '2001-01-02';
   const folder = join(vault, 'Rep Journal', 'Workouts', '2001');
   await mkdir(folder, { recursive: true });
-  const paths = [join(folder, `${date}.json`), join(folder, `${date}-2.json`)];
+  const names = [`${date}.json`, `${date}-2.json`];
   const owners = [createWorkout(date), createWorkout(date)];
   for (const [index, workout] of owners.entries()) {
     workout.createdAt = `${date}T${index === 0 ? '08' : '20'}:00:00.000Z`;
@@ -377,7 +378,7 @@ test('edits legacy sets and notes in their original files from one workout day',
       id: makeId(), exerciseId, exerciseName, reps: index + 4, warmup: false,
       load: { mode: 'weight', unit: 'lb', value: (index + 1) * 25 },
     });
-    await writeFile(paths[index], JSON.stringify(workout));
+    await writeFile(join(folder, names[index]), JSON.stringify(workout));
   }
 
   const open = () => page.getByLabel('Open workout log', { exact: true }).click();
@@ -409,14 +410,17 @@ test('edits legacy sets and notes in their original files from one workout day',
     const saveNote = note.getByRole('button', { name: 'Save notes', exact: true });
     await saveNote.click();
     await expect(async () => {
-      const workout = parseWorkout(await readFile(paths[index], 'utf8'));
+      const workout = await readSession(vault, date, '2001/' + names[index]);
       expect(workout.notes).toBe(`Revised note ${index + 1}`);
     }).toPass({ timeout: 10_000 });
     await expect(saveNote).toBeDisabled();
   }
-  expect((await readdir(folder)).sort()).toEqual([`${date}-2.json`, `${date}.json`]);
-  for (const [index, path] of paths.entries()) {
-    const workout = parseWorkout(await readFile(path, 'utf8'));
+  expect(await readMonth(vault, date)).toHaveLength(2);
+  for (const [index, name] of names.entries()) {
+    const backup = join(vault, 'Rep Journal/Workouts-legacy-v1/2001', name);
+    expect(await readFile(backup, 'utf8')).toBe(JSON.stringify(owners[index]));
+    await expect(readFile(join(folder, name))).rejects.toMatchObject({ code: 'ENOENT' });
+    const workout = await readSession(vault, date, '2001/' + name);
     expect(workout).toMatchObject({
       id: owners[index].id, notes: `Revised note ${index + 1}`,
       sets: [{ id: owners[index].sets[0].id, reps: index === 0 ? 4 : 7 }],
@@ -447,7 +451,7 @@ test('shows a completed set when Today is reopened during its save', async ({ ob
     const rename = fs.rename.bind(fs);
     fs.rename = async (from, to) => {
       await rename(from, to);
-      if (String(to).endsWith('-day.json')) {
+      if (/\d{4}-\d{2}\.csv$/.test(String(to))) {
         document.body.dataset.setSave = 'waiting';
         await new Promise<void>((resolve) => window.addEventListener('resume-set-save', () => resolve(), { once: true }));
       }
@@ -578,11 +582,10 @@ test('logs, charts, and restores a weighted set offline', { tag: '@offline-chart
   const editSet = journal.getByRole('button', { name: `Edit set 1 for ${exerciseName}`, exact: true });
   await expect(editSet).toBeVisible();
   const workouts = join(vault, 'Rep Journal', 'Workouts');
-  const [year] = await readdir(workouts);
-  const files = await readdir(join(workouts, year));
-  expect(files).toHaveLength(1);
-  const workout = parseWorkout(await readFile(join(workouts, year, files[0]), 'utf8'));
-  expect(year).toBe(workout.date.slice(0, 4));
+  const day = localDate();
+  expect((await readdir(workouts)).sort()).toEqual([day.slice(0, 7) + '.csv', 'format.rj']);
+  const workout = await readSession(vault, day);
+  expect(workout.date).toBe(day);
   expect(workout.sets).toHaveLength(1);
   expect(workout.sets[0]).toMatchObject({
     exerciseId, exerciseName, load: { mode: 'weight', value: 135, unit: 'lb' }, reps: 5,

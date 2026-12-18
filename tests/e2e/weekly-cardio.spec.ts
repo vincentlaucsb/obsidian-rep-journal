@@ -3,7 +3,9 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { startStandalone } from '../../scripts/standalone-server.ts';
 import { changeWorkout, createWorkout, localDate, makeId, type WorkoutSet } from '../../src/model.ts';
+import { serializeWorkoutCsv } from '../../src/workout-csv.ts';
 import { exerciseName, test } from './obsidian.ts';
+import { monthFile, readMonth } from './workout-files.ts';
 
 function mondayWeeksAgo(weeks: number): string {
   const today = new Date(localDate() + 'T00:00:00Z');
@@ -22,14 +24,21 @@ async function seedCardio(vault: string) {
     } });
     const path = join(dir, workout.id + '.json');
     await writeFile(path, JSON.stringify(workout));
-    return path;
+    return workout;
   };
   await add(localDate(), { zoneSeconds: [720, 3960, 1440, 720, 360], moderateMinutes: 65, vigorousMinutes: 25 });
   const uncoveredWorkout = await add(mondayWeeksAgo(0));
   await add(mondayWeeksAgo(1), { zoneSeconds: [0, 2700, null, null, null], moderateMinutes: 0, vigorousMinutes: 0 });
   await add(mondayWeeksAgo(2), { zoneSeconds: [0, 0, 0, 0, 0] });
   await add(mondayWeeksAgo(3));
-  return uncoveredWorkout;
+  return async () => {
+    // A corrupt partition affects all sessions it contains. Remove the
+    // uncovered session and break a different month to exercise partial totals.
+    const files = await readMonth(vault, uncoveredWorkout.date);
+    const remaining = files.filter(file => file.workout.id !== uncoveredWorkout.id);
+    await writeFile(monthFile(vault, '2001-01'), 'incomplete');
+    await writeFile(monthFile(vault, uncoveredWorkout.date), await serializeWorkoutCsv(remaining));
+  };
 }
 
 async function showWeekly(journal: Locator) {
@@ -122,7 +131,7 @@ async function verifyPartialTotals(journal: Locator) {
 }
 
 test('renders weekly cardio zones offline in installed Obsidian', { tag: '@offline-chart' }, async ({ obsidian: { page, vault } }, info) => {
-  const uncoveredWorkout = await seedCardio(vault);
+  const simulatePartialSync = await seedCardio(vault);
   const requested: string[] = [];
   await page.route(/^https?:/, async (route) => {
     requested.push(route.request().url());
@@ -137,14 +146,14 @@ test('renders weekly cardio zones offline in installed Obsidian', { tag: '@offli
   await journal.getByRole('combobox', { name: 'Week starting Monday' }).selectOption(mondayWeeksAgo(0));
   await expect(card.getByText('Zone data for 1 of 2 cardio sessions')).toBeVisible();
   // A known path edited on disk must refresh the active Weekly screen.
-  await writeFile(uncoveredWorkout, '{');
+  await simulatePartialSync();
   await expect(card.getByText('Zone data for 1 of 1 cardio sessions')).toBeVisible();
   await verifyPartialTotals(journal);
   expect(requested).toEqual([]);
 });
 
 test('loads the native weekly cardio chart through the standalone server at mobile width', async ({ obsidian: { page, vault } }, info) => {
-  const uncoveredWorkout = await seedCardio(vault);
+  const simulatePartialSync = await seedCardio(vault);
   const { server, origin } = await startStandalone(vault, 0);
   try {
     await page.setViewportSize({ width: 320, height: 720 });
@@ -163,7 +172,7 @@ test('loads the native weekly cardio chart through the standalone server at mobi
     await page.screenshot({ fullPage: true, style: 'html { scrollbar-width: none; }', path: info.outputPath('standalone-weekly-cardio-mobile-light.png') });
     await verifyOtherWeeks(journal, card);
     await verifyPendingNavigation(page, journal);
-    await writeFile(uncoveredWorkout, '{');
+    await simulatePartialSync();
     await page.reload();
     await journal.getByRole('region', { name: 'This week', exact: true }).getByRole('button', { name: 'Weekly summary', exact: true }).click();
     await expect(card.getByText('Zone data for 1 of 1 cardio sessions')).toBeVisible();

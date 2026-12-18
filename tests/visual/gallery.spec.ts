@@ -68,14 +68,21 @@ test('journal gallery', async ({ page }, info) => {
     });
   };
   mock.timers.enable({ apis: ['Date'], now: new Date(2026, 11, 17, 12) });
-  const { server, origin } = await startStandalone(vault, 0);
+  const empty = join(vault, 'empty');
+  const populated = join(vault, 'populated');
+  await mkdir(empty);
+  let app = await startStandalone(empty, 0);
   try {
     await page.clock.setFixedTime(new Date(today + 'T12:00:00Z'));
-    await page.goto(origin);
+    await page.goto(app.origin);
     await expect(button('Follow a plan')).toBeVisible();
     await capture('empty');
-    await seed(vault);
-    await page.reload();
+    await page.goto('about:blank');
+    await new Promise<void>(resolve => app.server.close(() => resolve()));
+    // Exercise first-open migration in a distinct legacy vault.
+    await seed(populated);
+    app = await startStandalone(populated, 0);
+    await page.goto(app.origin);
     await expect(button('View progress for Bench Press')).toBeVisible();
     await capture('workout');
     await button('Edit set 2 for Bench Press').click();
@@ -126,7 +133,7 @@ test('journal gallery', async ({ page }, info) => {
   } finally {
     mock.timers.reset();
     await page.close();
-    await new Promise<void>(resolve => server.close(() => resolve()));
+    if (app.server.listening) await new Promise<void>(resolve => app.server.close(() => resolve()));
     await rm(vault, { recursive: true, force: true });
   }
 });

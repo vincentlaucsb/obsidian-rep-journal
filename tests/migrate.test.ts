@@ -61,7 +61,7 @@ void test('CLI preview is read only, apply retains exact JSON, retry leaves late
   assert.equal(await readFile(path, 'utf8'), edited);
 });
 
-void test('an empty vault can explicitly opt into CSV without creating a workout', async t => {
+void test('an empty vault initializes CSV without creating a workout', async t => {
   const { root, verify } = await fixture(t, 0);
   assert.equal((await migrate(root)).partitions, 0);
   assert.equal((await migrate(root, true)).workouts, 0);

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { mock } from 'node:test';
 import { startStandalone } from '../../scripts/standalone-server.ts';
 import { exerciseName, test } from './obsidian.ts';
+import { readSession } from './workout-files.ts';
 
 const friday = new Date(2026, 10, 27, 12);
 const saturday = new Date(2026, 10, 28, 12);
@@ -44,8 +45,7 @@ test('carries a completed split from Obsidian through rest and missed days in st
   await page.getByLabel('Reps', { exact: true }).fill('5');
   await page.getByRole('button', { name: 'Log set', exact: true }).click();
   await expect(page.locator('.entry-form [role="status"]')).toBeVisible();
-  const recorded = await readFile(join(vault, 'Rep Journal/Workouts/2026/2026-11-27-day.json'), 'utf8');
-  expect(JSON.parse(recorded)).toMatchObject({ date: '2026-11-27', sets: [{ reps: 5 }] });
+  expect(await readSession(vault, '2026-11-27')).toMatchObject({ date: '2026-11-27', sets: [{ reps: 5 }] });
   await page.getByRole('button', { name: '← Workout log' }).click();
   await card.getByRole('button', { name: 'View plan' }).click();
   await page.getByRole('button', { name: 'Done with Work', exact: true }).click();

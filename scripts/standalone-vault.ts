@@ -8,20 +8,18 @@ import { exactRepRecordIds, progressExercises } from '../src/analytics.ts';
 import { readCatalogExercise } from '../src/catalog.ts';
 import { exportSnapshotFilename, serializeExport, type ExportFormat } from '../src/exports.ts';
 import {
-  desktopMonthWriter, usesCsvForDay, ensureDirectory, exerciseNoteHeader, existingVaultFile, hasErrorCode, isInside, lockImportVault, readImportExercises, readImportVault, readJournalFolder, readLiveImportExercise,
-  replaceVaultFile, unchangedImportVaultRecords, writeAutomaticCsv, writeImportVault, writeNewFile,
+  desktopMonthWriter, listWorkoutFiles, requireCsvLayout, ensureDirectory, exerciseNoteHeader, existingVaultFile, hasErrorCode, isInside, lockImportVault, readImportExercises, readImportVault, readJournalFolder, readLiveImportExercise,
+  replaceVaultFile, writeAutomaticCsv, writeImportVault, writeNewFile,
 } from './import-vault.ts';
-import { appendDaySet, isWorkoutPlanPath, maxPlanBytes, prepareDaySet, prepareExerciseEdit, prepareLogSet, prepareStarter, prepareWorkoutEdit, readLogSetInput, workoutSaveResult, type WorkoutSaveResult, type PlanNote } from '../src/journal-workflow.ts';
+import { isWorkoutPlanPath, maxPlanBytes, prepareDaySet, prepareExerciseEdit, prepareLogSet, prepareStarter, prepareWorkoutEdit, readLogSetInput, workoutSaveResult, type WorkoutSaveResult, type PlanNote } from '../src/journal-workflow.ts';
 import { editSession, logDay, updateMonth } from '../src/repo/partitions.ts';
-import { dayWorkoutPath } from '../src/journal-paths.ts';
 import {
-  changeWorkout, createWorkout, errorMessage, exerciseFrontmatter, exerciseUnitFields, localDate, parseWorkout, type Exercise, type ExerciseNote, type LedgerData,
+  changeWorkout, createWorkout, errorMessage, exerciseFrontmatter, exerciseUnitFields, localDate, type Exercise, type ExerciseNote, type LedgerData,
   type WeightUnit, type WorkoutChange, type WorkoutFile,
 } from '../src/model.ts';
 import { isPlanYear, type DatedPlanNote, type DatedPlanRepository, type PlanPickerRepository } from '../src/repo/plan-repository.ts';
 import type { LedgerRecordCache } from '../src/repo/record-cache.ts';
-import { readChangedWorkoutFiles } from '../src/repo/vault-records.ts';
-import { diskFileRevision, ledgerWithCommittedWorkout, type RecordRevisions } from '../src/repo/workout-snapshot.ts';
+import { diskFileRevision } from '../src/repo/workout-snapshot.ts';
 import { automaticCsvLockTarget, updateDesktopJournalFile, withDesktopAutomaticCsvLock } from '../src/desktop-journal-settings.ts';
 import { createSplitRepository } from '../src/repo/split-repository.ts';
 import { splitFolder } from '../src/training-split.ts';
@@ -32,23 +30,13 @@ export interface StandaloneVault {
   root: string;
   folder?: string;
   records?: LedgerRecordCache;
-  read(revisions?: RecordRevisions): ReturnType<typeof readImportVault>;
+  read(): ReturnType<typeof readImportVault>;
 }
 
 const exercisePaths = new WeakMap<StandaloneVault, Map<string, string>>();
 
 export function rememberStandaloneExercises(store: StandaloneVault, exercises: readonly ExerciseNote[]): void {
   exercisePaths.set(store, new Map(exercises.map(({ id, path }) => [id, path])));
-}
-
-export function readStandaloneWorkoutFiles(root: string, folder: string, paths: readonly string[]) {
-  return readChangedWorkoutFiles(folder, paths, async (path) => {
-    try {
-      return await readFile(await existingVaultFile(root, path), 'utf8');
-    } catch (error: unknown) {
-      if (!hasErrorCode(error, 'ENOENT')) throw error;
-    }
-  });
 }
 
 export async function readStandalonePlan(store: StandaloneVault, folder: string, path: string) {
@@ -166,33 +154,16 @@ export function standaloneSplits(root: string, folder: string) {
   });
 }
 
-async function applyToWorkout(root: string, folder: string, saved: WorkoutFile, change: WorkoutChange): Promise<WorkoutFile> {
-  const file = await existingVaultFile(root, saved.path);
-  const update = (text?: string): string => {
-    if (text === undefined) throw new Error('The workout was removed. Refresh and try again.');
-    const workout = parseWorkout(text);
-    if (workout.id !== saved.workout.id || workout.date !== saved.workout.date || workout.createdAt !== saved.workout.createdAt) {
-      throw new Error('The session changed. Refresh and try again.');
-    }
-    return `${JSON.stringify(changeWorkout(workout, change), null, 2)}\n`;
-  };
-  if (saved.path === dayWorkoutPath(folder, saved.workout.date)) {
-    const text = await updateDesktopJournalFile(fs, file, { label: saved.path, waitForLock: true }, randomUUID(), wait, update);
-    return { path: saved.path, workout: parseWorkout(text) };
-  }
-  const original = await readFile(file);
-  const updated = update(original.toString('utf8'));
-  await replaceVaultFile(file, original, updated);
-  return { path: saved.path, workout: parseWorkout(updated) };
-}
-
 async function withVault<T>(
-  store: StandaloneVault, apply: (vault: Awaited<ReturnType<typeof readImportVault>>) => Promise<T>, revisions?: RecordRevisions,
+  store: StandaloneVault, apply: (vault: Awaited<ReturnType<typeof readImportVault>>) => Promise<T>,
 ): Promise<T> {
   const lock = await lockImportVault(store.root);
   if ('issue' in lock) throw new Error(lock.issue.message);
   try {
-    return await apply(await store.read(revisions));
+    const vault = await store.read();
+    if (vault.issues.length) throw new Error(vault.data.issues[0]);
+    if (!vault.csv) throw new Error('Reopen the journal to migrate workouts to CSV.');
+    return await apply(vault);
   } finally {
     await lock.release();
   }
@@ -287,34 +258,15 @@ export function saveStandaloneExport(store: StandaloneVault, format: ExportForma
 
 type ReportAutomaticCsvError = (message?: string) => void;
 
-async function reuseWorkoutSnapshot(
-  vault: Awaited<ReturnType<typeof readImportVault>>, revisions: RecordRevisions, saved: WorkoutFile,
-): Promise<LedgerData | undefined> {
-  if (vault.csv) return;
-  const data = ledgerWithCommittedWorkout(vault.data, saved);
-  if (!data) return;
-  try {
-    if (!await unchangedImportVaultRecords(vault.root, vault.folder, revisions, saved.path)) return;
-    const file = await existingVaultFile(vault.root, saved.path);
-    if (await readFile(file, 'utf8') === `${JSON.stringify(saved.workout, null, 2)}\n`) return data;
-  } catch {
-    // Use a fresh read to report vault issues when the committed snapshot cannot be verified.
-  }
-}
-
 async function withVaultEdit<T extends WorkoutFile | ExerciseNote>(
   store: StandaloneVault, reportAutomaticCsv: ReportAutomaticCsvError,
-  apply: (vault: Awaited<ReturnType<typeof readImportVault>>) => Promise<T>, trackWorkout = false,
+  apply: (vault: Awaited<ReturnType<typeof readImportVault>>) => Promise<T>,
 ): Promise<T> {
-  const revisions: RecordRevisions | undefined = trackWorkout ? new Map() : undefined;
-  const { vault, saved } = await withVault(store, async (vault) => ({ vault, saved: await apply(vault) }), revisions);
+  const saved = await withVault(store, apply);
   if (!('workout' in saved)) exercisePaths.get(store)?.set(saved.id, saved.path);
   historyState(store).version++;
   try {
-    await queueStandaloneCsv(store, async () => {
-      const data = revisions && 'workout' in saved ? await reuseWorkoutSnapshot(vault, revisions, saved) : undefined;
-      return data ? { ...vault, data } : store.read();
-    });
+    await refreshStandaloneCsv(store);
     reportAutomaticCsv();
   } catch (error: unknown) {
     reportAutomaticCsv(errorMessage(error));
@@ -325,11 +277,9 @@ async function withVaultEdit<T extends WorkoutFile | ExerciseNote>(
 async function writeWorkoutChange(
   vault: Awaited<ReturnType<typeof readImportVault>>, date: string, change: WorkoutChange, original?: WorkoutFile, newWorkoutId?: string,
 ): Promise<WorkoutFile> {
-  if (vault.csv && original) {
-    if (vault.issues.length) throw new Error(vault.issues[0].message);
+  if (original) {
     return updateMonth(vault.folder, date, desktopMonthWriter(vault.root), files => editSession(files, original, change));
   }
-  if (original) return applyToWorkout(vault.root, vault.folder, original, change);
   const workout = changeWorkout(createWorkout(date), change);
   if (newWorkoutId) workout.id = newWorkoutId;
   const result = await writeImportVault(vault, { exercises: [], workouts: [workout], skippedWorkoutIds: [], issues: [] });
@@ -349,25 +299,11 @@ async function saveStandaloneDaySet(store: StandaloneVault, request: ReturnType<
   if (note?.id !== request.exerciseId && !exerciseIssues.length) rememberStandaloneExercises(store, exercises);
   const issues = exerciseIssues.map(({ path, message }) => `${path}: ${message}`);
   const set = prepareDaySet({ exercises, issues }, request, unit, system, now);
-  const saved = await saveDay();
+  await requireCsvLayout(root, folder, await listWorkoutFiles(root, folder));
+  const saved = await updateMonth(folder, request.date, desktopMonthWriter(root), files => logDay(folder, request.date, files, set));
   historyState(store).version++;
   void refreshStandaloneCsv(store).then(() => reportAutomaticCsv(), (error: unknown) => reportAutomaticCsv(errorMessage(error)));
   return saved;
-
-  async function saveDay() {
-    if (await usesCsvForDay(root, folder, request.date)) {
-      return updateMonth(folder, request.date, desktopMonthWriter(root), files => logDay(folder, request.date, files, set));
-    }
-    const path = dayWorkoutPath(folder, request.date);
-    await ensureDirectory(root, folder, `Workouts/${request.date.slice(0, 4)}`);
-    const text = await updateDesktopJournalFile(fs, join(root, path), { label: path, waitForLock: true }, randomUUID(), wait, (text) => {
-      const current = text === undefined ? undefined : parseWorkout(text);
-      const workout = appendDaySet(request.date, set, current);
-      return workout === current && text !== undefined ? text : `${JSON.stringify(workout, null, 2)}\n`;
-    });
-    const workout = parseWorkout(text);
-    return { path, workout };
-  }
 }
 
 export function saveStandaloneSet(
@@ -381,7 +317,7 @@ export function saveStandaloneSet(
     if ('replay' in prepared) return workoutSaveResult(vault.data, prepared.replay);
     const saved = await writeWorkoutChange(vault, request.date, { kind: 'add', set: prepared.set }, prepared.original);
     return workoutSaveResult(vault.data, saved, prepared.set.id);
-  }, true);
+  });
 }
 
 export function editStandaloneWorkout(store: StandaloneVault, input: unknown, today: string, reportAutomaticCsv: ReportAutomaticCsvError, system?: MeasurementSystem): Promise<WorkoutSaveResult> {
@@ -390,7 +326,7 @@ export function editStandaloneWorkout(store: StandaloneVault, input: unknown, to
     if ('replay' in prepared) return workoutSaveResult(vault.data, prepared.replay);
     const saved = await writeWorkoutChange(vault, prepared.date, prepared.change, prepared.original, prepared.newWorkoutId);
     return workoutSaveResult(vault.data, saved);
-  }, true);
+  });
 }
 
 async function writeNewExercise(vault: Awaited<ReturnType<typeof readImportVault>>, exercise: Exercise): Promise<ExerciseNote> {
