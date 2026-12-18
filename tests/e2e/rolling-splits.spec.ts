@@ -122,7 +122,19 @@ test('builds a split with a repeated plan and can skip or reset during rest', as
     await expect(split).toContainText('Optional walk');
     await button('Skip Rest').click();
     await expect(split).toContainText('Up next · Upper');
+    let resume!: () => void;
+    const hold = new Promise<void>((resolve) => { resume = resolve; });
+    await page.route('**/api/split-rotation', async (pending) => {
+      await hold;
+      await pending.continue();
+    }, { times: 1 });
     await button('Skip').click();
+    try {
+      await expect(button('Skip')).toBeDisabled();
+    } finally {
+      resume();
+    }
+    await expect(button('Skip')).toBeEnabled();
     await expect(split).toContainText('Up next · Upper');
     await button('Skip').click();
     await expect(split).toContainText('Optional walk');

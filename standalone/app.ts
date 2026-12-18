@@ -1350,6 +1350,11 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
     splitError = '';
     splitReadVersion++;
     // Keep the document's focused form and unsaved fields in place while a split write is pending.
+    // Consecutive positions can have identical titles. Expose the pending state
+    // immediately so a second Skip cannot appear enabled and then be ignored.
+    for (const control of app.querySelectorAll<HTMLButtonElement>('aside[aria-label="Training split"] button')) {
+      control.disabled = true;
+    }
     try {
       const updated = await save();
       if (!mounted) return;
