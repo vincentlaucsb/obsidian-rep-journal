@@ -22,6 +22,9 @@
     "import": "node scripts/import-cli.ts",
     "standalone": "node scripts/standalone-server.ts",
     "test": "node --test tests/*.test.ts",
+    "test:visual": "playwright test --config tests/visual/playwright.config.ts",
+    "visual:update": "playwright test --config tests/visual/playwright.config.ts --update-snapshots=changed",
+    "visual:comment": "node scripts/visual-review.ts",
     "test:ui": "npm run build && playwright test --config tests/e2e/playwright.config.ts",
     "test:offline-chart": "playwright test --config tests/e2e/playwright.config.ts --grep @offline-chart"
   },

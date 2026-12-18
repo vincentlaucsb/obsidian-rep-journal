@@ -101,4 +101,4 @@ Rep Journal is an early preview. The [engineering report](docs/PERFORMANCE.md) c
 
 Run `npm run dev` to rebuild the plugin on source changes. Use a separate test vault and run `npm run lint`, `npm test`, and `npm run build` before opening a pull request. Rep Journal is licensed under [MIT](LICENSE).
 
-See the [engineering report](docs/PERFORMANCE.md), [reproducible benchmarks](docs/BENCHMARKS.md), [Progress](docs/PROGRESS.md), [Quail CSV integration](docs/CSV.md) and [UI tests](docs/UI-TESTING.md).
+See the [engineering report](docs/PERFORMANCE.md), [reproducible benchmarks](docs/BENCHMARKS.md), [Progress](docs/PROGRESS.md), [Quail CSV integration](docs/CSV.md) and [UI tests and screenshot reviews](docs/UI-TESTING.md#screenshot-gallery).
