@@ -1,0 +1,86 @@
+{
+  "suite": "disk",
+  "repetitions": 7,
+  "dominant": false,
+  "node": "v25.9.0",
+  "platform": "win32",
+  "cpu": "12th Gen Intel(R) Core(TM) i5-12400",
+  "results": [
+    {
+      "count": 1000,
+      "storage": {
+        "workoutBytes": 200691,
+        "workoutFiles": 31,
+        "journalBytes": 235193,
+        "withExport": 439988
+      },
+      "disk": {
+        "cold": {
+          "median": 45.247,
+          "p95": 77.383
+        },
+        "warm": {
+          "median": 3.978,
+          "p95": 5.316
+        }
+      }
+    },
+    {
+      "count": 10000,
+      "storage": {
+        "workoutBytes": 1901275,
+        "workoutFiles": 32,
+        "journalBytes": 1935777,
+        "withExport": 3981863
+      },
+      "disk": {
+        "cold": {
+          "median": 90.944,
+          "p95": 100.84
+        },
+        "warm": {
+          "median": 4.008,
+          "p95": 5.417
+        }
+      }
+    },
+    {
+      "count": 50000,
+      "storage": {
+        "workoutBytes": 9502551,
+        "workoutFiles": 128,
+        "journalBytes": 9537053,
+        "withExport": 19767115
+      },
+      "disk": {
+        "cold": {
+          "median": 295.799,
+          "p95": 411.407
+        },
+        "warm": {
+          "median": 9.467,
+          "p95": 15.272
+        }
+      }
+    },
+    {
+      "count": 100000,
+      "storage": {
+        "workoutBytes": 18999257,
+        "workoutFiles": 254,
+        "journalBytes": 19033759,
+        "withExport": 39489584
+      },
+      "disk": {
+        "cold": {
+          "median": 586.016,
+          "p95": 811.418
+        },
+        "warm": {
+          "median": 20.221,
+          "p95": 34.734
+        }
+      }
+    }
+  ]
+}

@@ -4,6 +4,7 @@ Run the Playwright smoke test on Windows with Node 22.18+ and [Obsidian 1.15.0](
 
 ```powershell
 npm ci
+npx playwright install chromium --only-shell
 npm run test:ui
 ```
 
