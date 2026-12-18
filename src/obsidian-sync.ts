@@ -1,7 +1,7 @@
 import { Notice, setIcon, type App } from 'obsidian';
 
 export const jsonSyncSetting = {
-  name: 'Workout JSON is excluded from Obsidian Sync',
+  name: 'Workout JSON and CSV are excluded from Obsidian Sync',
   desc: 'On this device, enable Settings → Sync → Selective sync → Sync all other types, then restart Obsidian.',
 };
 

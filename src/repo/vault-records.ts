@@ -1,12 +1,11 @@
 import type { DataAdapter, Vault } from 'obsidian';
-import { isWorkoutFilePath } from '../journal-paths.ts';
-import { errorMessage, parseWorkout, type WorkoutFile } from '../model.ts';
+import { errorMessage } from '../model.ts';
 
 type Section = 'Exercises' | 'Workouts' | 'Exports';
 
 export type LedgerVault = Pick<Vault, 'cachedRead' | 'create' | 'createFolder' | 'getAbstractFileByPath' |
   'getFileByPath' | 'getFolderByPath' | 'modify' | 'process'> & {
-  adapter: Pick<DataAdapter, 'exists' | 'list' | 'process' | 'read' | 'write'>;
+  adapter: Pick<DataAdapter, 'exists' | 'list' | 'process' | 'read' | 'write' | 'rename' | 'remove'> & Partial<Pick<DataAdapter, 'readBinary'>>;
 };
 
 export function isRecordPath(path: string, root: string, section: Section): boolean {
@@ -46,25 +45,6 @@ export async function readRecords<T>(paths: string[], read: (path: string) => Pr
     }
   }
   return records;
-}
-
-export async function readChangedWorkoutFiles(root: string, paths: readonly string[], readText: (path: string) => Promise<string | undefined>) {
-  const uniquePaths = [...new Set(paths)];
-  const files: WorkoutFile[] = [];
-  const unreadable: string[] = [];
-  for (let start = 0; start < uniquePaths.length; start += 24) {
-    const batch = uniquePaths.slice(start, start + 24);
-    const results = await Promise.allSettled(batch.map(async (path) => {
-      if (!isWorkoutFilePath(path, root)) throw new Error('Choose a file in the workout folder.');
-      const text = await readText(path);
-      return text === undefined ? undefined : { path, workout: parseWorkout(text) };
-    }));
-    for (const [index, result] of results.entries()) {
-      if (result.status === 'rejected') unreadable.push(batch[index]);
-      else if (result.value) files.push(result.value);
-    }
-  }
-  return { files, unreadable };
 }
 
 export async function ensureFolder(vault: LedgerVault, path: string): Promise<string> {

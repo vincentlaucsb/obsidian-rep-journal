@@ -100,6 +100,7 @@ export class WorkoutDays {
       dates.splice(datePosition(dates, workout.date), 0, workout.date);
       this.datesByExercise.set(id, dates);
     }
+    return original;
   }
 
   private exerciseIds(day: readonly Workout[]) {

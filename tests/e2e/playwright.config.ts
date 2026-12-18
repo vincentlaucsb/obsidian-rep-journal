@@ -9,5 +9,6 @@ export default defineConfig({
   timeout: 60_000,
   expect: { timeout: 10_000 },
   outputDir: '../../test-results',
-  reporter: 'list',
+  use: { screenshot: 'only-on-failure' },
+  reporter: [['list'], ['html', { open: 'never', outputFolder: '../../ui-report' }]],
 });

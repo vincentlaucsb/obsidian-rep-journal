@@ -151,7 +151,8 @@ const mobile = { ...api, Platform: { ...api.Platform, isDesktop: false, isAndroi
       if (failed) {
         await mkdir(testInfo.outputDir, { recursive: true });
         await writeFile(testInfo.outputPath('obsidian.log'), logs);
-        await page?.screenshot({ path: testInfo.outputPath('obsidian.png'), timeout: 3_000 }).catch(() => undefined);
+        const shot = await page?.screenshot({ path: testInfo.outputPath('obsidian.png'), timeout: 3_000 }).catch(() => undefined);
+        if (shot) await testInfo.attach('Obsidian failure', { body: shot, contentType: 'image/png' });
       }
       if (tracing) {
         await context?.tracing.stop(failed ? { path: testInfo.outputPath('trace.zip') } : {}).catch(() => undefined);

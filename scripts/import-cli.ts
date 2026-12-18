@@ -2,7 +2,8 @@ import { readFile } from 'node:fs/promises';
 import process from 'node:process';
 import { parseArgs } from 'node:util';
 import { planGarminElevation, writeGarminElevation } from './garmin-elevation-backfill.ts';
-import { lockImportVault, readImportVault, resolveImportVaultRoot, writeImportVault } from './import-vault.ts';
+import { lockImportVault, readImportVault, readMonthlyVault, resolveImportVaultRoot, writeImportVault, type ImportVault } from './import-vault.ts';
+import { ensureMonthlyLocked } from './migrate.ts';
 import { errorMessage, type ExerciseChoice, type LedgerData } from '../src/model.ts';
 import { importExerciseCatalog, planWorkoutImport, type ImportIssue, type WorkoutImportPlan } from '../src/workout-import.ts';
 
@@ -94,6 +95,19 @@ interface CommandResult {
 
 async function runAgainstVault(root: string, mode: ImportMode, input: unknown, backfillGarminElevation?: boolean): Promise<CommandResult> {
   const vault = await readImportVault(root);
+  // A staged partition or unarchived source can prevent a normal read.
+  // Only a writer holding the import lock may resume interrupted migration.
+  if (mode === 'apply' && vault.csv && vault.issues.length) return migrateAndReplan(vault, input, backfillGarminElevation);
+  return executePlan(vault, mode, input, backfillGarminElevation);
+}
+
+async function migrateAndReplan({ root, folder }: ImportVault, input: unknown, backfillGarminElevation?: boolean): Promise<CommandResult> {
+  await ensureMonthlyLocked(root, folder);
+  const monthly = await readMonthlyVault(root, folder);
+  return executePlan(monthly, 'apply', input, backfillGarminElevation);
+}
+
+async function executePlan(vault: ImportVault, mode: ImportMode, input: unknown, backfillGarminElevation?: boolean): Promise<CommandResult> {
   if (vault.issues.length) return { status: 1, issues: vault.issues };
   if (mode === 'catalog') {
     return { status: 0, issues: [], details: { catalog: importExerciseCatalog(vault.data).map(describeExercise) } };
@@ -105,15 +119,17 @@ async function runAgainstVault(root: string, mode: ImportMode, input: unknown, b
     if (plan.issues.length || mode === 'plan') {
       return { status: plan.issues.length ? 2 : 0, issues: plan.issues, details: { plan: summary } };
     }
+    if (!vault.csv) return migrateAndReplan(vault, input, true);
     const { written, issues } = await writeGarminElevation(vault, plan);
     return { status: issues.length ? 1 : 0, issues, details: { written, plan: summary } };
   }
 
-  const plan = await planWorkoutImport(input, vault.data);
+  const plan = await planWorkoutImport(input, vault.data, { uniqueSetIds: true });
   const summary = summarizePlan(plan, vault.data);
   if (plan.issues.length || mode === 'plan') {
     return { status: plan.issues.length ? 2 : 0, issues: plan.issues, details: { plan: summary } };
   }
+  if (!vault.csv) return migrateAndReplan(vault, input);
   const { written, skippedWorkoutIds, issues } = await writeImportVault(vault, plan);
   summary.skippedWorkoutIds = [...new Set([...summary.skippedWorkoutIds, ...skippedWorkoutIds])];
   return { status: issues.length ? 1 : 0, issues, details: { written, plan: summary } };

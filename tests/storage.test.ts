@@ -5,7 +5,9 @@ import { setImmediate } from 'node:timers/promises';
 import { matchesExerciseName, starterExercises } from '../src/catalog.ts';
 import { toCsv, toJson } from '../src/exports.ts';
 import { maxPlanBytes, type ExerciseEditInput } from '../src/journal-workflow.ts';
-import { createWorkout, localDate, makeDaySetId, makeId, parseWorkout, type ExerciseDetails, type WorkoutSet } from '../src/model.ts';
+import { createWorkout, localDate, makeDaySetId, makeId, type ExerciseDetails, type WorkoutFile, type WorkoutSet } from '../src/model.ts';
+import { parseWorkoutCsv, serializeWorkoutCsv } from '../src/workout-csv.ts';
+import { formatPath, monthPath } from '../src/repo/partitions.ts';
 import { normalizeJournalFolder, parseJournalFolder } from '../src/journal-paths.ts';
 import { createObsidianJournalAdapter } from '../src/obsidian-journal-adapter.ts';
 import { MemoryVault } from './fixtures/obsidian.ts';
@@ -22,6 +24,13 @@ hooks.deregister();
 const details: ExerciseDetails = {
   name: 'Bench press', aliases: ['Bench'], equipment: 'Barbell', loadMode: 'weight', unit: 'lb', archived: false,
 };
+
+const journalRoot = 'Rep Journal';
+const workoutsRoot = journalRoot + '/Workouts';
+const marker = formatPath(journalRoot);
+const month = (date: string) => monthPath(journalRoot, date);
+const singleWorkoutCsv = ({ path, workout }: WorkoutFile) =>
+  serializeWorkoutCsv([{ path: path.slice(workoutsRoot.length + 1), workout }]);
 
 void test('native dated plan discovery reads valid notes in the configured plan year folders', async () => {
   const vault = new MemoryVault();
@@ -127,7 +136,7 @@ void test('native plan picker reuses both matches and misses and retries unreada
   assert.deepEqual(reads, [unrelated, unrelated]);
 });
 
-void test('the native workout log uses the vault repository without writing on startup', async () => {
+void test('the native workout log initializes CSV without exporting on startup', async () => {
   const vault = new MemoryVault();
   const repository = new LedgerRepository(vault);
   const bench = await repository.saveExercise(details);
@@ -142,6 +151,7 @@ void test('the native workout log uses the vault repository without writing on s
   });
   const journal = await adapter.loadJournal();
   assert.equal(vault.getFolderByPath('Rep Journal/Exports'), null);
+  assert.deepEqual((await vault.adapter.list(workoutsRoot)).files, [marker]);
   assert.equal(journal.unit, 'lb');
   assert.deepEqual(await adapter.listPlans(), [{ path, title: 'Upper body' }]);
   const { plan } = await adapter.readPlan(path);
@@ -180,13 +190,13 @@ void test('the native workout log uses the vault repository without writing on s
   const idle = { ...append.workout, sets: append.workout.sets.map((set) => ({
     ...set, loggedAt: new Date(Date.now() - 61 * 60_000).toISOString(),
   })) };
-  await vault.adapter.write(append.path, JSON.stringify(idle));
+  await vault.adapter.write(month(idle.date), await singleWorkoutCsv({ path: append.path, workout: idle }));
   const manual = await adapter.saveSet({ ...input, workoutId: idle.id, setId: makeId() }, 'kg');
   assert.equal(manual.workout.id, idle.id);
   assert.ok(manual.workout.sets.at(-1)?.loggedAt);
   await adapter.refreshAutomaticCsv();
   const expired = { ...manual.workout, sets: manual.workout.sets.map((set) => ({ ...set, loggedAt: idle.sets[0].loggedAt })) };
-  await vault.adapter.write(append.path, JSON.stringify(expired));
+  await vault.adapter.write(month(expired.date), await singleWorkoutCsv({ path: append.path, workout: expired }));
   const automatic = { ...input, automaticSession: true, workoutId: idle.id, setId: makeId() };
   const rolled = await adapter.saveSet(automatic, 'kg');
   assert.notEqual(rolled.workout.id, idle.id);
@@ -275,7 +285,7 @@ void test('the native workout log corrects historical workouts and manages exerc
   assert.equal((await adapter.loadJournal()).workouts.length, 4);
 });
 
-void test('persists exercise notes and hidden workout JSON through a reload and correction', async () => {
+void test('persists exercise notes and hidden workout CSV through a reload and correction', async () => {
   const vault = new MemoryVault();
   const writer = new LedgerRepository(vault);
   const exercise = await writer.saveExercise(details);
@@ -288,7 +298,9 @@ void test('persists exercise notes and hidden workout JSON through a reload and 
   };
   const created = await writer.saveWorkout(date, { kind: 'add', set: first });
   assert.equal(created.path, 'Rep Journal/Workouts/2026/2026-10-01.json');
-  assert.equal(vault.getFileByPath(created.path), null);
+  assert.equal(await vault.adapter.exists(created.path), false);
+  assert.equal(vault.getFileByPath(month(date)), null);
+  assert.equal(await vault.adapter.read(month(date)), await singleWorkoutCsv(created));
   const reader = new LedgerRepository(vault);
   const loaded = await reader.read();
   assert.deepEqual(loaded.exercises, [exercise]);
@@ -313,7 +325,7 @@ void test('persists exercise notes and hidden workout JSON through a reload and 
   assert.match(await vault.adapter.read(csv), /Barbell bench press/);
 });
 
-void test('concurrent sessions use sequential date-based filenames and keep their own IDs', async () => {
+void test('concurrent sessions share a month and keep sequential date-based keys and distinct IDs', async () => {
   const vault = new MemoryVault();
   const date = '2026-10-03';
   const sessions = await Promise.all(['First', 'Second', 'Third'].map((value) =>
@@ -324,12 +336,13 @@ void test('concurrent sessions use sequential date-based filenames and keep thei
     'Rep Journal/Workouts/2026/2026-10-03.json',
   ]);
   assert.equal(new Set(sessions.map(({ workout }) => workout.id)).size, 3);
-  for (const session of sessions) {
-    assert.deepEqual(JSON.parse(await vault.adapter.read(session.path)), session.workout);
-  }
+  const stored = await new LedgerRepository(vault).read();
+  assert.deepEqual(stored.issues, []);
+  assert.deepEqual(new Map(stored.workouts.map(f => [f.path, f.workout])), new Map(sessions.map(f => [f.path, f.workout])));
+  assert.deepEqual((await vault.adapter.list(workoutsRoot)).files.sort(), [month(date), marker]);
 });
 
-void test('date-based creation retries when another writer takes the chosen filename', async () => {
+void test('date-based creation retries when another writer creates the month first', async () => {
   const vault = new MemoryVault();
   const repository = new LedgerRepository(vault);
   const date = '2026-10-03';
@@ -337,15 +350,17 @@ void test('date-based creation retries when another writer takes the chosen file
   const otherWorkout = createWorkout(date);
   const create = vault.create.bind(vault);
   vault.create = async (path, text) => {
-    if (path === firstPath) await create(firstPath, JSON.stringify(otherWorkout));
+    if (path === month(date)) await create(path, await singleWorkoutCsv({ path: firstPath, workout: otherWorkout }));
     return create(path, text);
   };
   const saved = await repository.saveWorkout(date, { kind: 'notes', original: '', value: 'New workout' });
   assert.equal(saved.path, 'Rep Journal/Workouts/2026/2026-10-03-2.json');
-  assert.deepEqual(JSON.parse(await vault.adapter.read(firstPath)), otherWorkout);
+  const data = await repository.read();
+  assert.deepEqual(data.workouts.find(f => f.path === firstPath)?.workout, otherWorkout);
+  assert.deepEqual(data.workouts.find(f => f.path === saved.path), saved);
 });
 
-void test('date numbering includes flat sessions and continues above existing suffixes', async () => {
+void test('first save migrates flat and year sessions and continues above existing suffixes', async () => {
   const vault = new MemoryVault();
   const repository = new LedgerRepository(vault);
   const date = '2026-10-03';
@@ -354,18 +369,20 @@ void test('date numbering includes flat sessions and continues above existing su
   await vault.createFolder('Rep Journal');
   await vault.createFolder('Rep Journal/Workouts');
   await vault.create(legacyPath, JSON.stringify(legacy));
-  const second = await repository.saveWorkout(date, { kind: 'notes', original: '', value: 'Second session' });
-  assert.equal(second.path, 'Rep Journal/Workouts/2026/2026-10-03-2.json');
   await vault.createFolder('Rep Journal/Workouts/2025');
-  await vault.create('Rep Journal/Workouts/2025/2026-10-03-5.json', JSON.stringify(createWorkout(date)));
+  const nested = JSON.stringify(createWorkout(date));
+  await vault.create('Rep Journal/Workouts/2025/2026-10-03-5.json', nested);
   const later = await repository.saveWorkout(date, { kind: 'notes', original: '', value: 'Later session' });
   assert.equal(later.path, 'Rep Journal/Workouts/2026/2026-10-03-6.json');
+  assert.equal(await vault.adapter.read('Rep Journal/Workouts-legacy-v1/2025/2026-10-03-5.json'), nested);
+  assert.equal(await vault.adapter.exists(legacyPath), false);
   const edited = await repository.saveWorkout(date, { kind: 'notes', original: '', value: 'Legacy session' }, {
     path: legacyPath, workout: legacy,
   });
   assert.equal(edited.path, legacyPath);
   assert.equal(edited.workout.id, legacy.id);
-  assert.equal((await repository.read()).workouts.length, 4);
+  assert.equal((await repository.read()).workouts.length, 3);
+  assert.equal(await vault.adapter.read(legacyPath.replace('/Workouts/', '/Workouts-legacy-v1/')), JSON.stringify(legacy));
 });
 
 void test('starter notes are created on selection and keep one ID when renamed and selected again', async () => {
@@ -522,7 +539,7 @@ void test('automatic CSV serializes overlapping refreshes and can retry a failed
   assert.match(writes[1], /,6,"weight",60,"kg",/);
 });
 
-void test('native set saves reuse ledger bodies and validate hidden JSON changes before exporting', async () => {
+void test('native set saves reuse monthly partitions and validate hidden CSV changes before exporting', async () => {
   const vault = new MemoryVault();
   const stats: string[] = [];
   const repository = new LedgerRepository(vault, undefined, async (path) => {
@@ -550,7 +567,8 @@ void test('native set saves reuse ledger bodies and validate hidden JSON changes
   const reads: string[] = [];
   const read = vault.adapter.read;
   vault.adapter.read = (target) => { reads.push(target); return read(target); };
-  const records = [exercise.path, historical.path, target.path].sort();
+  const historyMonth = month(historical.workout.date);
+  const records = [exercise.path, historyMonth, month(date)].sort();
   const recordReads = () => reads.splice(0).filter((path) => records.includes(path)).sort();
   await adapter.loadJournal(true);
   await csvUpdate();
@@ -563,14 +581,14 @@ void test('native set saves reuse ledger bodies and validate hidden JSON changes
     setId: makeId(), values: { weight: 65, reps: 6 } }, 'lb');
   await csvUpdate();
   // The workout is processed atomically, then the export verifies its committed bytes.
-  assert.deepEqual(recordReads(), [target.path]);
-  assert.equal(stats.filter((entry) => entry === historical.path).length, 2);
+  assert.deepEqual(recordReads(), [month(date)]);
+  assert.equal(stats.filter((entry) => entry === historyMonth).length, 2);
   assert.equal(await read(path), toCsv(await repository.read({ fresh: true })));
 
   const process = vault.adapter.process;
   const historicalWorkout = { ...historical.workout, sets: [{ ...historical.workout.sets[0], reps: 7 }] };
   vault.adapter.process = async (target, transform) => {
-    await vault.adapter.write(historical.path, `${JSON.stringify(historicalWorkout, null, 2)}\n`);
+    await vault.adapter.write(historyMonth, await singleWorkoutCsv({ path: historical.path, workout: historicalWorkout }));
     return process(target, transform);
   };
   await adapter.editWorkout({ date, workoutId: saved.workout.id, change: { kind: 'notes', original: '', value: 'New note' } });
@@ -580,17 +598,17 @@ void test('native set saves reuse ledger bodies and validate hidden JSON changes
   assert.match(complete, /,7,"weight",60,"lb",/);
 
   vault.adapter.process = async (target, transform) => {
-    await vault.create('Rep Journal/Workouts/copy.json', await read(historical.path));
+    await vault.adapter.write(historyMonth, (await read(historyMonth)).replace(historicalWorkout.sets[0].id, set.id));
     return process(target, transform);
   };
   await adapter.editWorkout({ date, workoutId: saved.workout.id, change: { kind: 'notes', original: 'New note', value: 'Another note' } });
-  await assert.rejects(csvUpdate(), /Duplicate record ID/);
+  await assert.rejects(csvUpdate(), /Duplicate set ID/);
   assert.equal(errors.length, 1);
   assert.equal(await read(path), complete);
 });
 
 for (const desktop of [true, false]) {
-  void test(`${desktop ? 'Desktop' : 'Mobile'} appends to an open session with two foreground body reads and checks synced history`,
+  void test(`${desktop ? 'Desktop' : 'Mobile'} appends with bounded foreground reads and checks synced history`,
     () => checkOpenSessionReads(desktop));
 }
 
@@ -601,6 +619,8 @@ void test('an empty native day opens and logs ten sets and a retry without histo
   for (let index = 0; index < 12; index++) await repository.saveExercise({ ...details, name: `Exercise ${index}`, aliases: [] });
   const date = localDate();
   const historical = await repository.saveWorkout('2001-01-01', { kind: 'notes', original: '', value: 'Old workout' });
+  const historyMonth = month(historical.workout.date);
+  const currentMonth = month(date);
   const filename = `Rep Journal/Workouts/${date.slice(0, 4)}/${date}-day.json`;
   const bodies: string[] = [];
   const metadata: string[] = [];
@@ -627,7 +647,7 @@ void test('an empty native day opens and logs ten sets and a retry without histo
   const loading = adapter.loadJournal(true, (data) => {
     assert.deepEqual(data.workouts, []);
     assert.equal(data.exercises.length, 13);
-    assert.ok(!bodies.includes(historical.path));
+    assert.ok(!bodies.includes(historyMonth));
     showPreview();
   });
   await preview;
@@ -639,20 +659,20 @@ void test('an empty native day opens and logs ten sets and a retry without histo
     final = await adapter.saveSet(input, 'lb', true);
     assert.equal(final.path, filename);
     assert.equal(final.workout.sets.length, count);
-    assert.deepEqual(bodies, count === 1 ? [exercise.path] : [exercise.path, filename]);
-    assert.deepEqual(metadata, [filename]);
+    assert.deepEqual(bodies, count === 1 ? [exercise.path, marker] : [exercise.path, marker, currentMonth]);
+    assert.deepEqual(metadata, [workoutsRoot, workoutsRoot, currentMonth]);
   }
   bodies.length = metadata.length = 0;
   const replay = await adapter.saveSet(input, 'lb', false);
   assert.deepEqual(replay.workout, final?.workout);
-  assert.deepEqual(bodies, [exercise.path, filename]);
-  assert.deepEqual(metadata, [filename]);
+  assert.deepEqual(bodies, [exercise.path, marker, currentMonth]);
+  assert.deepEqual(metadata, [workoutsRoot, workoutsRoot, currentMonth]);
   await assert.rejects(adapter.saveSet({ ...input, values: { weight: 90, reps: 5 } }, 'lb', false), /already in use/);
-  assert.deepEqual(parseWorkout(await read(historical.path)), historical.workout);
+  assert.deepEqual((await parseWorkoutCsv(await read(historyMonth)))[0].workout, historical.workout);
 
-  const before = await read(filename);
-  await vault.adapter.write(filename, before.replace('"value": 85', '"value": 86'));
-  const synced = (await adapter.readWorkoutFiles?.([filename]))?.files[0]?.workout.sets[0]?.load;
+  const before = await read(currentMonth);
+  await vault.adapter.write(currentMonth, before.replace(',85,lb,', ',86,lb,'));
+  const synced = (await adapter.readWorkoutFiles?.(null))?.files.find(f => f.path === filename)?.workout.sets[0]?.load;
   assert.deepEqual(synced, { mode: 'weight', value: 86, unit: 'lb' });
   const saved = await adapter.saveSet({ ...input, setId: makeDaySetId(date) }, 'lb', true);
   assert.deepEqual(saved.workout.sets[0]?.load, synced);
@@ -675,6 +695,8 @@ async function checkOpenSessionReads(desktop: boolean) {
   const set: WorkoutSet = { id: makeId(), exerciseId: exercise.id, exerciseName: exercise.name, reps: 5,
     load: { mode: 'weight', value: 70, unit: 'lb' }, warmup: false };
   const historical = await repository.saveWorkout('2001-01-01', { kind: 'add', set });
+  const historyMonth = month(historical.workout.date);
+  const currentMonth = month(date);
   const target = await repository.saveWorkout(date, { kind: 'notes', original: '', value: 'Gym' });
   const adapter = createObsidianJournalAdapter(vault, repository, {
     deferHistoryRead: () => setImmediate(), vaultKey: 'test-vault', weightUnit: () => 'lb',
@@ -695,12 +717,12 @@ async function checkOpenSessionReads(desktop: boolean) {
 
   await adapter.loadJournal(true, (today) => {
     assert.equal(today.workouts[0]?.workout.id, target.workout.id);
-    assert.ok(!bodies.includes(historical.path));
-    assert.ok(!metadata.includes(historical.path.substring(0, historical.path.lastIndexOf('/'))));
+    assert.ok(!bodies.includes(historyMonth));
+    assert.ok(!metadata.includes(historyMonth));
   });
   await automatic;
   // An unrelated same-length edit generates no notification in this fixture.
-  await vault.adapter.write(historical.path, (await read(historical.path)).replace('"value": 70', '"value": 90'));
+  await vault.adapter.write(historyMonth, (await read(historyMonth)).replace(',70,lb,', ',90,lb,'));
   const input = { date, workoutId: target.workout.id, automaticSession: true, exerciseId: exercise.id,
     setId: makeId(), values: { weight: 80, reps: 5 } };
   for (const weight of [80, 95]) {
@@ -708,8 +730,8 @@ async function checkOpenSessionReads(desktop: boolean) {
     input.values.weight = weight;
     bodies.length = metadata.length = 0;
     const saved = await adapter.saveSet(input, 'lb', true);
-    assert.deepEqual(bodies, [exercise.path, target.path]);
-    assert.equal(metadata.length, 3); // Exists, root list and the current year's directory.
+    assert.deepEqual(bodies, [marker, currentMonth, exercise.path, marker, currentMonth]);
+    assert.deepEqual(metadata, [workoutsRoot, workoutsRoot, workoutsRoot, workoutsRoot, currentMonth]);
     assert.ok(saved.checkedRecords);
     const records = await saved.checkedRecords;
     assert.equal(records[saved.workout.id]?.includes(input.setId) ?? false, weight === 95);
@@ -727,8 +749,8 @@ async function checkOpenSessionReads(desktop: boolean) {
   bodies.length = metadata.length = 0;
   const pinned = await adapter.saveSet({ ...input, automaticSession: false, setId: makeId() }, 'lb', true);
   assert.equal(pinned.workout.id, target.workout.id);
-  assert.deepEqual(bodies, [exercise.path, target.path]);
-  assert.deepEqual(metadata, []);
+  assert.deepEqual(bodies, [exercise.path, marker, currentMonth]);
+  assert.deepEqual(metadata, [workoutsRoot, workoutsRoot, currentMonth]);
   await automatic;
   assert.equal(await read('Rep Journal/Exports/rep-journal.csv'), toCsv(await repository.read({ fresh: true })));
 }
@@ -742,9 +764,10 @@ void test('native CSV rereads hidden workouts when the vault cannot prove their 
   const historical = await repository.saveWorkout('2026-09-30', { kind: 'add', set });
   const date = '2026-10-01';
   const target = await repository.saveWorkout(date, { kind: 'notes', original: '', value: 'First' });
-  const originalStats = await vault.adapter.stat(historical.path);
+  const historyMonth = month(historical.workout.date);
+  const originalStats = await vault.adapter.stat(historyMonth);
   const stat = vault.adapter.stat;
-  vault.adapter.stat = (path) => path === historical.path ? Promise.resolve(originalStats) : stat(path);
+  vault.adapter.stat = (path) => path === historyMonth ? Promise.resolve(originalStats) : stat(path);
 
   const adapter = createObsidianJournalAdapter(vault, repository, {
     vaultKey: 'mobile', weightUnit: () => 'lb', reportExportError: (error) => assert.fail(String(error)), openExerciseNote: () => undefined,
@@ -752,12 +775,11 @@ void test('native CSV rereads hidden workouts when the vault cannot prove their 
   const first = await adapter.loadJournal();
   const second = await adapter.loadJournal();
   assert.equal(first.workouts[0].workout, second.workouts[0].workout);
-  const snapshot = await repository.readWorkoutSnapshot();
-  const saved = await repository.saveWorkout(date, { kind: 'notes', original: 'First', value: 'Edited' }, target);
-  const previous = await vault.adapter.read(historical.path);
-  await vault.adapter.write(historical.path, previous.replace('"reps": 8', '"reps": 9'));
-  assert.deepEqual(await vault.adapter.stat(historical.path), originalStats);
-  await repository.refreshAutomaticCsv({ snapshot, saved });
+  await repository.saveWorkout(date, { kind: 'notes', original: 'First', value: 'Edited' }, target);
+  const previous = await vault.adapter.read(historyMonth);
+  await vault.adapter.write(historyMonth, previous.replace(',8,weight,', ',9,weight,'));
+  assert.deepEqual(await vault.adapter.stat(historyMonth), originalStats);
+  await repository.refreshAutomaticCsv({ reading: repository.read() });
   const updated = await adapter.loadJournal();
   assert.equal(updated.workouts[0].workout.sets[0].reps, 9);
   const text = await vault.adapter.read('Rep Journal/Exports/rep-journal.csv');
@@ -765,24 +787,150 @@ void test('native CSV rereads hidden workouts when the vault cannot prove their 
   assert.match(text, /,9,"weight",60,"lb",/);
 });
 
-void test('reports corrupt and duplicate sessions while preserving the source files', async () => {
+void test('failed migration preserves corrupt and duplicate sessions, then retries after repair', async () => {
   const vault = new MemoryVault();
   const repository = new LedgerRepository(vault);
-  const workout = await repository.saveWorkout('2026-10-01', { kind: 'notes', original: '', value: 'Workout notes' });
-  await repository.refreshAutomaticCsv();
+  for (const folder of [journalRoot, workoutsRoot, journalRoot + '/Exports']) await vault.createFolder(folder);
   const csvPath = 'Rep Journal/Exports/rep-journal.csv';
-  const completeCsv = await vault.adapter.read(csvPath);
-  await vault.create('Rep Journal/Workouts/duplicate.json', await vault.adapter.read(workout.path));
-  await vault.create('Rep Journal/Workouts/corrupt.json', '{');
+  const completeCsv = 'Previous export\n';
+  await vault.create(csvPath, completeCsv);
+  const workout = createWorkout('2026-10-01');
+  const source = workoutsRoot + '/original.json';
+  const duplicate = workoutsRoot + '/duplicate.json';
+  const corrupt = workoutsRoot + '/corrupt.json';
+  const original = JSON.stringify(workout);
+  await vault.create(source, original);
+  await vault.create(duplicate, original);
+  await vault.create(corrupt, '{');
   const data = await repository.read();
   assert.equal(data.workouts.length, 0);
-  assert.equal(data.issues.length, 2);
-  assert.ok(data.issues.some((issue) => issue.includes('duplicate.json')));
   assert.ok(data.issues.some((issue) => issue.includes('corrupt.json')));
   assert.throws(() => toJson(data), /could not be read/);
   await assert.rejects(repository.refreshAutomaticCsv(), /could not be read/);
+  assert.equal(await vault.adapter.read(corrupt), '{');
+  vault.delete(corrupt);
+  await assert.rejects(repository.saveWorkout(workout.date, { kind: 'notes', original: '', value: 'Test' }), /Duplicate workout/);
+  assert.deepEqual((await vault.adapter.list(workoutsRoot)).files.sort(), [duplicate, source]);
+  assert.equal(await vault.adapter.read(source), original);
+  assert.equal(await vault.adapter.read(duplicate), original);
   assert.equal(await vault.adapter.read(csvPath), completeCsv);
-  assert.equal(await vault.adapter.read('Rep Journal/Workouts/corrupt.json'), '{');
+  vault.delete(duplicate);
+  const recovered = await repository.read();
+  assert.deepEqual(recovered.issues, []);
+  assert.deepEqual(recovered.workouts, [{ path: source, workout }]);
+});
+
+void test('an invalid UTF-8 byte in a legacy note blocks migration even when decoded text looks valid', async () => {
+  const vault = new MemoryVault();
+  await vault.createFolder(journalRoot);
+  await vault.createFolder(workoutsRoot);
+  const source = workoutsRoot + '/original.json';
+  const bytes = new TextEncoder().encode(JSON.stringify({ ...createWorkout('2024-02-29'), notes: '~' }));
+  bytes[bytes.indexOf(0x7e)] = 0xff;
+  await vault.create(source, new TextDecoder().decode(bytes));
+  Object.assign(vault.adapter, {
+    readBinary: async (path: string) => path === source ? bytes.buffer : new TextEncoder().encode(await vault.adapter.read(path)).buffer,
+  });
+  const data = await new LedgerRepository(vault).read();
+  assert.match(data.issues.join(' '), /original\.json/);
+  assert.deepEqual((await vault.adapter.list(workoutsRoot)).files, [source]);
+});
+
+void test('multiple readers resume an interrupted automatic migration once and preserve the hidden original', async () => {
+  const vault = new MemoryVault();
+  await vault.createFolder(journalRoot);
+  await vault.createFolder(workoutsRoot);
+  const source = workoutsRoot + '/original.json';
+  const backup = journalRoot + '/Workouts-legacy-v1/original.json';
+  const workout = { ...createWorkout('2024-02-29'), notes: 'Testing “quoted” UI,\r\n🥇' };
+  const bytes = JSON.stringify(workout, null, 2) + '\r\n';
+  await vault.create(source, bytes);
+  assert.equal(vault.getFileByPath(source), null);
+  const repository = new LedgerRepository(vault);
+  const create = vault.create.bind(vault);
+  const writes: string[] = [];
+  let interrupted = false;
+  vault.create = async (path, text) => {
+    if (path === marker && !interrupted) {
+      interrupted = true;
+      throw new Error('Failed to commit');
+    }
+    writes.push(path);
+    return create(path, text);
+  };
+  const failed = await repository.read();
+  assert.match(failed.issues.join(' '), /Failed to commit/);
+  assert.equal(await vault.adapter.read(source), bytes);
+  assert.equal(await vault.adapter.exists(backup), false);
+  assert.deepEqual(writes, [month(workout.date)]);
+  for (const data of await Promise.all([repository.read(), repository.read(), new LedgerRepository(vault).read()])) {
+    assert.deepEqual(data.issues, []);
+    assert.deepEqual(data.workouts, [{ path: source, workout }]);
+  }
+  assert.deepEqual(writes.filter(path => path.startsWith(workoutsRoot + '/')), [month(workout.date), marker]);
+  assert.equal(await vault.adapter.exists(source), false);
+  assert.equal(await vault.adapter.read(backup), bytes);
+  assert.deepEqual((await repository.read()).issues, []);
+  assert.equal(writes.filter(path => path === marker).length, 1);
+  await vault.create(source, bytes);
+  const resynced = await repository.read();
+  assert.deepEqual(resynced.issues, []);
+  assert.deepEqual(resynced.workouts, [{ path: source, workout }]);
+  assert.equal(await vault.adapter.exists(source), false);
+  await vault.create(source, JSON.stringify({ ...workout, notes: 'New edit from an older device' }));
+  const changed = await repository.read();
+  assert.match(changed.issues.join(' '), /differ|Conflicting/);
+  assert.equal(await vault.adapter.read(backup), bytes);
+  assert.match(await vault.adapter.read(source), /older device/);
+  assert.deepEqual((await parseWorkoutCsv(await vault.adapter.read(month(workout.date))))[0].workout, workout);
+});
+
+void test('a sync replacement at the archive move survives and blocks automatic retry', async () => {
+  const vault = new MemoryVault();
+  for (const folder of [journalRoot, workoutsRoot]) await vault.createFolder(folder);
+  const source = workoutsRoot + '/original.json';
+  const original = JSON.stringify({ ...createWorkout('2024-02-29'), notes: 'before' });
+  const incoming = original.replace('before', 'edited');
+  await vault.create(source, original);
+  const move = vault.adapter.rename;
+  vault.adapter.rename = async (from, to) => {
+    await vault.adapter.write(from, incoming);
+    await move(from, to);
+  };
+  const repository = new LedgerRepository(vault);
+  assert.match((await repository.read()).issues.join(' '), /changed during archival/);
+  assert.equal(await vault.adapter.read(source), incoming);
+  assert.equal(await vault.adapter.read(journalRoot + '/Workouts-legacy-v1/original.json'), original);
+  assert.match((await repository.read()).issues.join(' '), /differ/);
+});
+
+void test('an archive synced before the marker cannot initialize a blank journal or replace its export', async () => {
+  const vault = new MemoryVault();
+  for (const folder of [journalRoot, journalRoot + '/Workouts-legacy-v1', journalRoot + '/Exports']) await vault.createFolder(folder);
+  const output = journalRoot + '/Exports/rep-journal.csv';
+  await vault.create(output, 'last good export');
+  const repository = new LedgerRepository(vault);
+  await assert.rejects(repository.refreshAutomaticCsv(), /Conflicting backup/);
+  assert.equal(await vault.adapter.exists(marker), false);
+  assert.equal(await vault.adapter.read(output), 'last good export');
+});
+
+void test('a conflicting archive blocks migration and subsequent writes without overwriting either copy', async () => {
+  const vault = new MemoryVault();
+  const archive = journalRoot + '/Workouts-legacy-v1';
+  for (const folder of [journalRoot, workoutsRoot, archive]) await vault.createFolder(folder);
+  const workout = createWorkout('2025-05-06');
+  const source = workoutsRoot + '/workout.json';
+  const backup = archive + '/workout.json';
+  const bytes = JSON.stringify(workout);
+  const other = JSON.stringify({ ...workout, notes: 'Keep this version too' });
+  await vault.create(source, bytes);
+  await vault.create(backup, other);
+  const repo = new LedgerRepository(vault);
+  assert.match((await repo.read()).issues.join(' '), /Conflicting backup/);
+  await assert.rejects(repo.saveWorkout(workout.date, { kind: 'notes', original: '', value: 'Test' }), /Conflicting backup/);
+  assert.equal(await vault.adapter.read(source), bytes);
+  assert.equal(await vault.adapter.read(backup), other);
 });
 
 void test('uses only the configured journal and rejects updates to records from another root', async () => {
@@ -818,3 +966,56 @@ void test('parses and validates a vault-relative journal folder', () => {
     assert.throws(() => parseJournalFolder(text));
   }
 });
+
+for (const desktop of [true, false]) {
+  void test(`CSV ${desktop ? 'desktop' : 'mobile'} only rewrites one month, checks external edits and preserves complete exports`, async () => {
+    const vault = new MemoryVault();
+    const repo = new LedgerRepository(vault, undefined, desktop ? vault.diskStat : undefined);
+    const exercise = await repo.saveExercise(details);
+    const root = 'Rep Journal/Workouts';
+    await vault.createFolder(root);
+    await vault.create(root + '/format.rj', '{"version":1,"months":[]}');
+    const log = (date: string) => repo.saveDaySet(date, {
+      id: makeDaySetId(date), exerciseId: exercise.id, exerciseName: exercise.name,
+      reps: 7, warmup: false, load: { mode: 'weight', value: 91.234, unit: 'lb' },
+    });
+    const old = await log('2023-12-31');
+    const december = root + '/2023-12.csv';
+    const february = root + '/2024-02.csv';
+    const saved = await log('2024-02-29');
+    const extra = await repo.saveWorkout('2024-02-29', { kind: 'notes', value: 'Notes,\n零', original: '' });
+    const { read, process } = vault.adapter;
+    const bodies: string[] = [];
+    const writes: string[] = [];
+    vault.adapter.read = path => { bodies.push(path); return read(path); };
+    vault.adapter.process = (path, update) => { writes.push(path); return process(path, update); };
+    const data = await repo.read();
+    assert.deepEqual(data.issues, []);
+    assert.equal(data.workouts.length, 3);
+    assert.deepEqual(data.workouts.find(f => f.path === extra.path), extra);
+    bodies.length = 0;
+    assert.deepEqual(await repo.read(), data);
+    assert.equal(bodies.filter(path => path.endsWith('.csv')).length, desktop ? 0 : 2);
+    const bytes = await read(february);
+    await vault.adapter.write(february, bytes.replace('91.234', '92.234'));
+    const changed = (await repo.read()).workouts.find(file => file.path === saved.path)!;
+    assert.deepEqual(changed.workout.sets[0].load, { mode: 'weight', value: 92.234, unit: 'lb' });
+    await assert.rejects(repo.saveWorkout('2024-02-29', { kind: 'remove', original: saved.workout.sets[0] }, saved), /changed/);
+    writes.length = 0;
+    await repo.saveWorkout('2023-12-31', { kind: 'remove', original: old.workout.sets[0] }, old);
+    assert.deepEqual(writes, [december]);
+    assert.equal(await read(february), bytes.replace('91.234', '92.234'));
+    await Promise.all([repo.refreshAutomaticCsv(), repo.refreshAutomaticCsv()]);
+    const complete = toCsv(await repo.read({ fresh: true }));
+    const output = 'Rep Journal/Exports/rep-journal.csv';
+    assert.equal(await read(output), complete);
+    await vault.adapter.write(february, bytes.slice(0, -50));
+    await assert.rejects(repo.refreshAutomaticCsv(), /could not be read/);
+    assert.equal(await read(output), complete);
+    await vault.adapter.write(february, bytes);
+    await vault.create(root + '/copy.json', JSON.stringify(saved.workout));
+    await assert.rejects(log('2024-02-29'), /Conflicting|differ/);
+    await assert.rejects(repo.refreshAutomaticCsv(), /Conflicting|differ/);
+    assert.equal(await read(output), complete);
+  });
+}

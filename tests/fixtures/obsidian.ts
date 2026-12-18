@@ -59,6 +59,11 @@ export class MemoryVault {
       };
     },
     read: async (path: string): Promise<string> => this.entry(path).text,
+    rename: async (from: string, to: string): Promise<void> => {
+      await this.create(to, this.entry(from).text);
+      this.delete(from);
+    },
+    remove: async (path: string): Promise<void> => { this.delete(path); },
     stat: async (path: string) => {
       const file = this.files.get(path)?.file;
       return file ? { type: 'file' as const, ...file.stat } : null;

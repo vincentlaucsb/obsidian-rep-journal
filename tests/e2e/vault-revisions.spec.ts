@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { readImportVault } from '../../scripts/import-vault.ts';
 import { toCsv } from '../../src/exports.ts';
 import { changeWorkout, createWorkout, localDate, makeId, type WorkoutSet } from '../../src/model.ts';
+import { serializeWorkoutCsv } from '../../src/workout-csv.ts';
 import { exerciseId, exerciseName, test } from './obsidian.ts';
 
 declare global {
@@ -54,26 +55,32 @@ test('automatic CSV includes timestamp-preserved external edits made during a wo
     load: { mode: 'weight', value: 135, unit: 'lb' }, warmup: false };
   const historical = changeWorkout(createWorkout(historicalDay), { kind: 'add', set });
   const current = changeWorkout(createWorkout(day), { kind: 'add', set: { ...set, id: makeId(), reps: 4 } });
-  const historicalPath = `${folder}/${historicalDay}.json`;
-  const currentPath = `${folder}/${day}.json`;
+  const historicalPath = `${folder}/${historicalDay.slice(0, 7)}.csv`;
+  const currentPath = `${folder}/${day.slice(0, 7)}.csv`;
   const mtime = Date.UTC(2024, 0, 1);
   await page.evaluate(async ({ folder, historicalPath, currentPath, exercisePath, historical, current, mtime }) => {
     const { vault } = window.app;
     await vault.createFolder(folder);
-    const old = await vault.create(historicalPath, JSON.stringify(historical, null, 2) + '\n', { mtime });
-    await vault.create(currentPath, JSON.stringify(current, null, 2) + '\n');
+    const old = await vault.create(historicalPath, historical, { mtime });
+    await vault.create(currentPath, current);
+    await vault.create(folder + '/format.rj', '{"version":1,"months":[]}');
     const exercise = vault.getFileByPath(exercisePath);
     if (!exercise || vault.getFileByPath(historicalPath) !== old) throw new Error('Expected indexed fixture records.');
     await vault.modify(exercise, await vault.cachedRead(exercise), { mtime });
     await vault.cachedRead(old);
     await vault.cachedRead(exercise);
 
-    const process = vault.process.bind(vault);
-    vault.process = async (file, transform, options) => {
-      if (file.path === currentPath) await window.updateJournalFilesFromDisk();
-      return process(file, transform, options);
+    const fs = window.process.getBuiltinModule('node:fs/promises');
+    const rename = fs.rename.bind(fs);
+    fs.rename = async (from, to) => {
+      if (String(to).split('\\').join('/').endsWith('/' + currentPath)) await window.updateJournalFilesFromDisk();
+      await rename(from, to);
     };
-  }, { folder, historicalPath, currentPath, exercisePath, historical, current, mtime });
+  }, {
+    folder, historicalPath, currentPath, exercisePath, mtime,
+    historical: await serializeWorkoutCsv([{ path: historicalDay + '.json', workout: historical }]),
+    current: await serializeWorkoutCsv([{ path: day + '.json', workout: current }]),
+  });
 
   async function replaceWithoutChangingMtime(path: string, previous: string, replacement: string) {
     const target = join(vault, path);
@@ -90,7 +97,7 @@ test('automatic CSV includes timestamp-preserved external edits made during a wo
   }
 
   await page.exposeFunction('updateJournalFilesFromDisk', async () => {
-    await replaceWithoutChangingMtime(historicalPath, '"reps": 8', '"reps": 9');
+    await replaceWithoutChangingMtime(historicalPath, ',8,weight,', ',9,weight,');
     await replaceWithoutChangingMtime(exercisePath, exerciseName, renamedExercise);
   });
   const journal = page.locator('.rep-journal-modern');

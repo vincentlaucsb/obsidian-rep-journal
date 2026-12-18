@@ -1,0 +1,359 @@
+{
+  "node": "v25.9.0",
+  "cpu": "12th Gen Intel(R) Core(TM) i5-12400",
+  "count": 100000,
+  "runs": 7,
+  "initMs": 3.316,
+  "legacy": {
+    "bytes": 34776913,
+    "files": 5128,
+    "parse": {
+      "median": 113.16,
+      "p95": 132.208,
+      "heapDelta": 976,
+      "externalDelta": 40
+    },
+    "serialize": {
+      "median": 74.703,
+      "p95": 85.885,
+      "heapDelta": 5480,
+      "externalDelta": 0
+    },
+    "ingest": {
+      "median": 156.069,
+      "p95": 215.853,
+      "heapDelta": 8416,
+      "externalDelta": 0
+    }
+  },
+  "session": {
+    "files": 5128,
+    "bytes": 20892703,
+    "maxWrite": 6226,
+    "quailString": {
+      "median": 108.257,
+      "p95": 118.77,
+      "heapDelta": -44528,
+      "externalDelta": -8192
+    },
+    "quailBinary": {
+      "median": 107.16,
+      "p95": 121.48,
+      "heapDelta": -6504,
+      "externalDelta": 0
+    },
+    "quailRecord": {
+      "median": 317.876,
+      "p95": 398.194,
+      "heapDelta": -5000,
+      "externalDelta": 0
+    },
+    "papaString": {
+      "median": 122.119,
+      "p95": 139.434,
+      "heapDelta": 33096,
+      "externalDelta": 0
+    },
+    "conversion": {
+      "median": 262.484,
+      "p95": 295.184,
+      "heapDelta": 7656,
+      "externalDelta": 0
+    },
+    "quailIngest": {
+      "median": 312.904,
+      "p95": 371.951,
+      "heapDelta": 1936,
+      "externalDelta": 0
+    },
+    "papaIngest": {
+      "median": 431.19,
+      "p95": 449.417,
+      "heapDelta": 192336,
+      "externalDelta": 0
+    },
+    "quailWrite": {
+      "median": 425.757,
+      "p95": 497.383,
+      "heapDelta": 8880,
+      "externalDelta": 3096576
+    },
+    "papaWrite": {
+      "median": 465.107,
+      "p95": 494.548,
+      "heapDelta": -1296,
+      "externalDelta": 0
+    }
+  },
+  "month": {
+    "files": 253,
+    "bytes": 18996702,
+    "maxWrite": 94980,
+    "quailString": {
+      "median": 102.538,
+      "p95": 131.359,
+      "heapDelta": -51880,
+      "externalDelta": -22751633
+    },
+    "quailBinary": {
+      "median": 119.734,
+      "p95": 134.424,
+      "heapDelta": -24880,
+      "externalDelta": 0
+    },
+    "quailRecord": {
+      "median": 280.8,
+      "p95": 333.145,
+      "heapDelta": 1584,
+      "externalDelta": 0
+    },
+    "papaString": {
+      "median": 133.526,
+      "p95": 153.201,
+      "heapDelta": -256,
+      "externalDelta": 0
+    },
+    "conversion": {
+      "median": 197.548,
+      "p95": 229.232,
+      "heapDelta": 392,
+      "externalDelta": 0
+    },
+    "quailIngest": {
+      "median": 294.977,
+      "p95": 381.267,
+      "heapDelta": 1504,
+      "externalDelta": 0
+    },
+    "papaIngest": {
+      "median": 346.39,
+      "p95": 376.374,
+      "heapDelta": -216,
+      "externalDelta": 0
+    },
+    "quailWrite": {
+      "median": 288.915,
+      "p95": 341.887,
+      "heapDelta": 7880,
+      "externalDelta": 16384
+    },
+    "papaWrite": {
+      "median": 483.798,
+      "p95": 581.598,
+      "heapDelta": 936,
+      "externalDelta": 0
+    }
+  },
+  "quarter": {
+    "files": 85,
+    "bytes": 18931266,
+    "maxWrite": 248464,
+    "quailString": {
+      "median": 106.734,
+      "p95": 113.575,
+      "heapDelta": -29864,
+      "externalDelta": -18996702
+    },
+    "quailBinary": {
+      "median": 99.136,
+      "p95": 112.607,
+      "heapDelta": -6224,
+      "externalDelta": 0
+    },
+    "quailRecord": {
+      "median": 286.983,
+      "p95": 372.403,
+      "heapDelta": 360,
+      "externalDelta": 0
+    },
+    "papaString": {
+      "median": 128.856,
+      "p95": 155.74,
+      "heapDelta": -288,
+      "externalDelta": 0
+    },
+    "conversion": {
+      "median": 196.248,
+      "p95": 252.327,
+      "heapDelta": 296,
+      "externalDelta": 0
+    },
+    "quailIngest": {
+      "median": 301.343,
+      "p95": 311.933,
+      "heapDelta": 360,
+      "externalDelta": 0
+    },
+    "papaIngest": {
+      "median": 343.337,
+      "p95": 407.697,
+      "heapDelta": -144,
+      "externalDelta": 0
+    },
+    "quailWrite": {
+      "median": 295.297,
+      "p95": 301.38,
+      "heapDelta": 5272,
+      "externalDelta": 507904
+    },
+    "papaWrite": {
+      "median": 492.051,
+      "p95": 509.412,
+      "heapDelta": 14192,
+      "externalDelta": 0
+    }
+  },
+  "year": {
+    "files": 22,
+    "bytes": 18906633,
+    "maxWrite": 921385,
+    "quailString": {
+      "median": 115.351,
+      "p95": 136.956,
+      "heapDelta": -2920,
+      "externalDelta": -18931266
+    },
+    "quailBinary": {
+      "median": 107.964,
+      "p95": 122.187,
+      "heapDelta": -30464,
+      "externalDelta": 0
+    },
+    "quailRecord": {
+      "median": 293.371,
+      "p95": 343.546,
+      "heapDelta": -4302128,
+      "externalDelta": -4923
+    },
+    "papaString": {
+      "median": 157.901,
+      "p95": 185.262,
+      "heapDelta": 3152,
+      "externalDelta": 0
+    },
+    "conversion": {
+      "median": 199.319,
+      "p95": 230.021,
+      "heapDelta": 296,
+      "externalDelta": 0
+    },
+    "quailIngest": {
+      "median": 315.601,
+      "p95": 335.609,
+      "heapDelta": 360,
+      "externalDelta": 0
+    },
+    "papaIngest": {
+      "median": 349.335,
+      "p95": 375.33,
+      "heapDelta": 27128,
+      "externalDelta": 0
+    },
+    "quailWrite": {
+      "median": 290.24,
+      "p95": 327.085,
+      "heapDelta": -920,
+      "externalDelta": 49152
+    },
+    "papaWrite": {
+      "median": 481.037,
+      "p95": 515.229,
+      "heapDelta": 30888,
+      "externalDelta": 0
+    }
+  },
+  "all": {
+    "files": 1,
+    "bytes": 18898425,
+    "maxWrite": 18898425,
+    "quailString": {
+      "median": 106.902,
+      "p95": 113.766,
+      "heapDelta": -2920,
+      "externalDelta": 0
+    },
+    "quailBinary": {
+      "median": 106.323,
+      "p95": 119.036,
+      "heapDelta": -28120,
+      "externalDelta": 0
+    },
+    "quailRecord": {
+      "median": 280.296,
+      "p95": 326.182,
+      "heapDelta": -1696,
+      "externalDelta": 0
+    },
+    "papaString": {
+      "median": 125.183,
+      "p95": 159.435,
+      "heapDelta": 400,
+      "externalDelta": 0
+    },
+    "conversion": {
+      "median": 210.171,
+      "p95": 247.243,
+      "heapDelta": 328,
+      "externalDelta": 0
+    },
+    "quailIngest": {
+      "median": 339.841,
+      "p95": 380.197,
+      "heapDelta": 96,
+      "externalDelta": 0
+    },
+    "papaIngest": {
+      "median": 356.936,
+      "p95": 387.088,
+      "heapDelta": 472,
+      "externalDelta": 0
+    },
+    "quailWrite": {
+      "median": 351.771,
+      "p95": 427.815,
+      "heapDelta": -1728,
+      "externalDelta": 0
+    },
+    "papaWrite": {
+      "median": 545.921,
+      "p95": 641.504,
+      "heapDelta": 265416,
+      "externalDelta": 0
+    }
+  },
+  "workers": {
+    "month": {
+      "bytes": 79483,
+      "serial": {
+        "median": 0.41,
+        "p95": 0.724,
+        "heapDelta": 15904,
+        "externalDelta": -18040496
+      },
+      "coldMs": 115.186,
+      "warm": {
+        "median": 0.846,
+        "p95": 1.823,
+        "heapDelta": 52960,
+        "externalDelta": 1081261
+      }
+    },
+    "all": {
+      "bytes": 18898425,
+      "serial": {
+        "median": 112.909,
+        "p95": 130.433,
+        "heapDelta": 664,
+        "externalDelta": 37796850
+      },
+      "coldMs": 111.586,
+      "warm": {
+        "median": 75.14,
+        "p95": 78.35,
+        "heapDelta": 2024,
+        "externalDelta": -65621
+      }
+    }
+  },
+  "peakRssKiB": 2467560
+}

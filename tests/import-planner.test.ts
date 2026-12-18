@@ -260,3 +260,14 @@ void test('manual cardio logging, replay and edits preserve zero, precision and 
     assert.deepEqual(edit.change.set.cardio, 'cardio' in values ? undefined : cardio);
   }
 });
+
+void test('rejects a set ID shared by workouts in different partitions before writing either', async () => {
+  const data = { ...empty, exercises: [note('Example')] };
+  const workouts = [date, '2025-10-01'].map(date => ({ date, sets: [{ id: setId, exerciseId, reps: 5 }] }));
+  const conflict = await planWorkoutImport({ workouts }, data, { uniqueSetIds: true });
+  assert.deepEqual(conflict.workouts, []);
+  assert.deepEqual(conflict.issues.map(i => i.code), ['DUPLICATE_SET_ID']);
+  const first = await planWorkoutImport({ workouts: [workouts[0]] }, data);
+  const next = await planWorkoutImport({ workouts }, { ...data, workouts: [{ path: 'first.json', workout: first.workouts[0] }] }, { uniqueSetIds: true });
+  assert.deepEqual(next.issues.map(i => i.code), ['DUPLICATE_SET_ID']);
+});

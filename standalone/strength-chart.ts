@@ -32,13 +32,18 @@ export function strengthChartRange<T extends { date: string }>(points: readonly 
     last.setUTCMonth(last.getUTCMonth() + 1, 0);
     start = date.setUTCDate(Math.min(day, last.getUTCDate()));
   }
-  return {
-    start, end,
-    points: points.filter(({ date }) => {
-      const time = Date.parse(date);
-      return start <= time && time <= end;
-    }),
-  };
+  // Trend dates (including duplicate dates) are chronological ISO calendar days.
+  function boundary(date: string, after: boolean) {
+    let low = 0;
+    let high = points.length;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (points[mid].date < date || (after && points[mid].date === date)) low = mid + 1;
+      else high = mid;
+    }
+    return low;
+  }
+  return { start, end, points: points.slice(boundary(new Date(start).toISOString().slice(0, 10), false), boundary(today, true)) };
 }
 
 export function strengthChartAxis(start: number, end: number, width: number): {
@@ -123,10 +128,11 @@ export function mountStrengthChart(
   let end = 0;
   let selected = -1;
   let markers: Element[] = [];
+  const markerIndices = new WeakMap<EventTarget, number>();
   let width = 0;
   let pending = 0;
   let mounted = true;
-  const initialPoint = points.find(({ sessionId }) => sessionId === initialSessionId) ?? points.at(-1);
+  const initialPoint = (initialSessionId && points.find(({ sessionId }) => sessionId === initialSessionId)) || points.at(-1);
 
   function select(index: number) {
     if (index < 0 || index >= visible.length) return;
@@ -178,8 +184,8 @@ export function mountStrengthChart(
   previous.addEventListener('click', () => select(selected - 1));
   next.addEventListener('click', () => select(selected + 1));
   plot.addEventListener('click', (event) => {
-    const index = markers.findIndex(marker => marker === event.target);
-    if (index >= 0) select(index);
+    const index = event.target && markerIndices.get(event.target);
+    if (index != null && markers[index] === event.target) select(index);
   });
   async function render() {
     const nextWidth = Math.round(section.getBoundingClientRect().width);
@@ -196,6 +202,7 @@ export function mountStrengthChart(
       svg.setAttribute('role', 'img');
       svg.setAttribute('aria-label', `Estimated 1RM in ${unit} over time`);
       markers = Array.from(svg.querySelectorAll('.line-marker'));
+      markers.forEach((marker, index) => markerIndices.set(marker, index));
       markers[selected]?.classList.add('is-selected');
       plot.replaceChildren(svg);
       status.hidden = true;

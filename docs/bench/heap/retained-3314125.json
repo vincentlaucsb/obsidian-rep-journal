@@ -1,0 +1,88 @@
+{
+  "suite": "memory",
+  "repetitions": 1,
+  "dominant": false,
+  "node": "v25.9.0",
+  "platform": "win32",
+  "cpu": "12th Gen Intel(R) Core(TM) i5-12400",
+  "results": [
+    {
+      "count": 100000,
+      "fixtureOnly": {
+        "heapUsed": 48419808,
+        "external": 13035716,
+        "arrayBuffers": 22955,
+        "rss": 257060864
+      },
+      "loaded": {
+        "heapUsed": 120036400,
+        "external": 13066355,
+        "arrayBuffers": 22955,
+        "rss": 310505472
+      },
+      "indexed": {
+        "heapUsed": 127051992,
+        "external": 13066355,
+        "arrayBuffers": 22955,
+        "rss": 314609664
+      },
+      "two": {
+        "heapUsed": 129108344,
+        "external": 13066355,
+        "arrayBuffers": 22955,
+        "rss": 316051456
+      },
+      "browsed": {
+        "heapUsed": 140693880,
+        "external": 13066355,
+        "arrayBuffers": 22955,
+        "rss": 336171008
+      },
+      "released": {
+        "heapUsed": 10721680,
+        "external": 13066355,
+        "arrayBuffers": 22955,
+        "rss": 284893184
+      }
+    },
+    {
+      "count": 500000,
+      "fixtureOnly": {
+        "heapUsed": 201274120,
+        "external": 13066355,
+        "arrayBuffers": 22955,
+        "rss": 613433344
+      },
+      "loaded": {
+        "heapUsed": 554056456,
+        "external": 13066355,
+        "arrayBuffers": 22955,
+        "rss": 779182080
+      },
+      "indexed": {
+        "heapUsed": 588428704,
+        "external": 13066355,
+        "arrayBuffers": 22955,
+        "rss": 784580608
+      },
+      "two": {
+        "heapUsed": 598324760,
+        "external": 13066355,
+        "arrayBuffers": 22955,
+        "rss": 821370880
+      },
+      "browsed": {
+        "heapUsed": 650750152,
+        "external": 13066355,
+        "arrayBuffers": 22955,
+        "rss": 872861696
+      },
+      "released": {
+        "heapUsed": 10861408,
+        "external": 13066355,
+        "arrayBuffers": 22955,
+        "rss": 618516480
+      }
+    }
+  ]
+}

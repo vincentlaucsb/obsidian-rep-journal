@@ -1,22 +1,17 @@
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
 import {
-  changeWorkout, errorMessage, isRecord, nameKey, parseWorkout,
+  errorMessage, isRecord, nameKey,
   type SetElevationGain, type WorkoutFile, type WorkoutSet,
 } from '../src/model.ts';
+import { editSession, updateMonth } from '../src/repo/partitions.ts';
 import { importedSetId, readElevationGain, type ImportIssue } from '../src/workout-import.ts';
 import {
-  existingVaultFile, hasErrorCode, replaceVaultFile, readImportVault, VaultFileChanged, writeAutomaticCsv, type ImportVault,
+  desktopMonthWriter, hasErrorCode, readMonthlyVault, VaultFileChanged, writeAutomaticCsv, type ImportVault,
 } from './import-vault.ts';
 
 const urlNamespace = new Uint8Array([0x6b, 0xa7, 0xb8, 0x11, 0x9d, 0xad, 0x11, 0xd1, 0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4, 0x30, 0xc8]);
 const mountainBikingNames = new Set(['mountain biking', 'mountain bike', 'mtb']);
-type RawJsonReviver = (key: string, value: unknown, context: { source?: string }) => unknown;
-const rawJson = JSON as unknown as {
-  parse(text: string, reviver: RawJsonReviver): unknown;
-  rawJSON(text: string): unknown;
-};
 
 function garminWorkoutId(activityId: string): string {
   const bytes = createHash('sha1').update(urlNamespace).update(`https://connect.garmin.com/modern/activity/${activityId}`).digest();
@@ -132,21 +127,11 @@ export async function writeGarminElevation(vault: ImportVault, plan: GarminEleva
     const { activityId, workoutId, setId, elevationGain } = result;
     const { path } = original;
     try {
-      const file = await existingVaultFile(vault.root, path);
-      const bytes = await readFile(file);
-      const text = bytes.toString('utf8');
-      const current = parseWorkout(text);
-      if (!isDeepStrictEqual(current, original.workout)) throw new VaultFileChanged();
-      const updated = changeWorkout(current, { kind: 'edit', original: set, set: { ...set, elevationGain } });
-      // The raw record also contains user metadata, whose numbers may lie outside Number precision.
-      const raw = rawJson.parse(text, (_key, value, { source }) =>
-        typeof value === 'number' && source !== undefined ? rawJson.rawJSON(source) : value);
-      const rawSet: unknown = isRecord(raw) && Array.isArray(raw.sets)
-        ? raw.sets[current.sets.findIndex(({ id }) => id === setId)] : undefined;
-      if (!isRecord(raw) || !isRecord(rawSet)) throw new Error('Invalid workout record.');
-      rawSet.elevationGain = elevationGain;
-      if (updated.schemaVersion !== current.schemaVersion) raw.schemaVersion = updated.schemaVersion;
-      await replaceVaultFile(file, bytes, `${JSON.stringify(raw, null, 2)}\n`);
+      if (!vault.csv) throw new Error('Migrate workouts to CSV before applying a backfill.');
+      await updateMonth(vault.folder, original.workout.date, desktopMonthWriter(vault.root), files =>
+        editSession(files, original, { kind: 'edit', original: set, set: { ...set, elevationGain } }, current => {
+          if (!isDeepStrictEqual(current, original.workout)) throw new VaultFileChanged();
+        }));
       written.workouts.push({ activityId, workoutId, setId, path });
     } catch (error: unknown) {
       if (error instanceof VaultFileChanged || hasErrorCode(error, 'ENOENT')) {
@@ -159,7 +144,7 @@ export async function writeGarminElevation(vault: ImportVault, plan: GarminEleva
   }
   if (written.workouts.length || plan.activities.some(({ status }) => status === 'current')) {
     try {
-      await writeAutomaticCsv(written.workouts.length ? await readImportVault(vault.root, vault.folder) : vault);
+      await writeAutomaticCsv(written.workouts.length ? await readMonthlyVault(vault.root, vault.folder) : vault);
     } catch (error: unknown) {
       issues.push({ code: 'AUTOMATIC_CSV_FAILED', path: `${vault.folder}/Exports`, message: errorMessage(error) });
     }

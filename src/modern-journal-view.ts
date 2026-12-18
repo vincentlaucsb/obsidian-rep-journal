@@ -92,7 +92,7 @@ export class ModernJournalView extends ItemView {
     await this.journal?.refreshVaultNotes();
   }
 
-  async refreshWorkoutFiles(paths: string[]): Promise<void> {
+  async refreshWorkoutFiles(paths: string[] | null): Promise<void> {
     await this.journal?.refreshWorkoutFiles(paths);
   }
 

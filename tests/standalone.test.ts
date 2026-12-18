@@ -3,9 +3,11 @@ import { mkdir, mkdtemp, readFile, readdir, rename, rm, rmdir, symlink, writeFil
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { setTimeout as wait } from 'node:timers/promises';
 import { stringify } from 'yaml';
 import { toCsv, toJson } from '../src/exports.ts';
-import { readImportVault } from '../scripts/import-vault.ts';
+import { updateMonth } from '../src/repo/partitions.ts';
+import { desktopMonthWriter, readImportVault } from '../scripts/import-vault.ts';
 import { journalSettingsFile } from '../src/journal-paths.ts';
 import { maxPlanBytes } from '../src/journal-workflow.ts';
 import { changeWorkout, createWorkout, exerciseFrontmatter, makeId, parseWorkout, SCHEMA_VERSION, type ExerciseDetails, type WeightUnit } from '../src/model.ts';
@@ -32,6 +34,69 @@ async function standaloneFixture(context: TestContext, prefix = 'rep-journal-sta
   }
   return { directory, open };
 }
+
+void test('standalone keeps the last export and retries automatic migration after source repair', async context => {
+  const { directory: root, open } = await standaloneFixture(context);
+  const journal = join(root, 'Rep Journal');
+  const source = join(journal, 'Workouts', 'invalid.json');
+  const output = join(journal, 'Exports', 'rep-journal.csv');
+  await mkdir(dirname(source), { recursive: true });
+  await mkdir(dirname(output));
+  await writeFile(source, '{');
+  await writeFile(output, 'last complete export');
+  const { origin } = await open(root);
+  const read = async () => (await fetch(origin + '/api/journal')).json() as Promise<{ issues: string[]; workouts: unknown[] }>;
+  const refresh = () => fetch(origin + '/api/exports', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin }, body: JSON.stringify({ format: 'automatic-csv' }),
+  });
+  assert.match((await read()).issues[0], /migration stopped.*invalid\.json/i);
+  assert.equal((await refresh()).status, 400);
+  assert.equal(await readFile(source, 'utf8'), '{');
+  assert.equal(await readFile(output, 'utf8'), 'last complete export');
+  const workout = createWorkout('2024-02-29');
+  await writeFile(source, JSON.stringify(workout));
+  const recovered = await read();
+  assert.deepEqual(recovered.issues, []);
+  assert.deepEqual(recovered.workouts, [{ path: 'Rep Journal/Workouts/invalid.json', workout }]);
+  assert.equal((await refresh()).status, 200);
+  assert.equal(await readFile(output, 'utf8'), toCsv((await readImportVault(root)).data));
+  assert.deepEqual((await readdir(dirname(source))).sort(), ['2024-02.csv', 'format.rj']);
+});
+
+void test('standalone invalidates Progress on external notes, settings, CSV and legacy conflicts', async (context) => {
+  const { directory: root, open } = await standaloneFixture(context);
+  const journal = join(root, 'Rep Journal');
+  const workouts = join(journal, 'Workouts');
+  const notes = join(journal, 'Exercises');
+  await mkdir(workouts, { recursive: true });
+  await mkdir(notes);
+  const { origin } = await open(root);
+  let cursor = 0;
+  const changes = async () => {
+    const response = await fetch(`${origin}/api/workout-files?since=${cursor}`);
+    assert.equal(response.status, 200);
+    return await response.json() as { cursor: number; paths: string[] | null };
+  };
+  assert.deepEqual((await changes()).paths, []);
+  async function expectReset(path: string, text: string) {
+    cursor = (await changes()).cursor;
+    await writeFile(path, text);
+    for (let i = 0; i < 100; i++) {
+      const result = await changes();
+      if (result.cursor > cursor) {
+        assert.equal(result.paths, null, path);
+        return;
+      }
+      await wait(20);
+    }
+    assert.fail('No refresh signal for ' + path);
+  }
+  await expectReset(join(notes, 'Exercise.md'), 'Updated');
+  await expectReset(join(root, journalSettingsFile), '{"measurementSystem":"metric"}');
+  await expectReset(join(workouts, '2004-01.csv'), 'sync in progress');
+  await expectReset(join(workouts, 'format.rj'), '{"version":1,"months":["2004-01"]}');
+  await expectReset(join(workouts, 'incoming.json'), JSON.stringify(createWorkout('2004-01-01')));
+});
 
 void test('standalone journal discovers dated plans without reading outside the configured structure', async (context) => {
   const { directory: fixture, open } = await standaloneFixture(context);
@@ -164,10 +229,18 @@ void test('standalone loads existing files and writes only the selected or new w
   assert.equal(another.status, 200);
   const second = await another.json() as { path: string };
   assert.equal(second.path, `${journalFolder}/Workouts/${journal.today.slice(0, 4)}/${journal.today}-2.json`);
-  const updated = parseWorkout(await readFile(join(root, saved.path), 'utf8'));
+  const readSession = async (key: string) => {
+    const ledger = await readImportVault(root, journalFolder);
+    assert.deepEqual(ledger.issues, []);
+    return ledger.data.workouts.find(file => file.path === key)!.workout;
+  };
+  const historyKey = `${journalFolder}/Workouts/2024-01-01.json`;
+  assert.equal(await readFile(join(root, journalFolder, 'Workouts-legacy-v1', '2024-01-01.json'), 'utf8'), JSON.stringify(history));
+  await assert.rejects(readFile(oldPath), { code: 'ENOENT' });
+  const updated = await readSession(saved.path);
   assert.deepEqual(updated.sets.map(({ exerciseId: id }) => id), [exerciseId, rowId]);
   assert.deepEqual(updated.sets[0].load, { mode: 'weight', value: 42, unit: 'kg' });
-  assert.deepEqual(parseWorkout(await readFile(oldPath, 'utf8')), history);
+  assert.deepEqual(await readSession(historyKey), history);
   assert.equal(await readFile(join(root, planPath), 'utf8'), planText);
 
   const personalRecord = { ...payload, workoutId: saved.workout.id, setId: makeId(), values: { weight: 45, reps: 9 } };
@@ -193,7 +266,7 @@ void test('standalone loads existing files and writes only the selected or new w
   const change = { kind: 'edit', original: history.sets[0], values: { weight: 75, reps: 7, time: 50, distance: 25 } };
   assert.equal((await edit('workout-edits', { ...historical, change }, 'https://example.com')).status, 403);
   assert.equal((await edit('workout-edits', { ...historical, change })).status, 200);
-  const corrected = parseWorkout(await readFile(oldPath, 'utf8'));
+  const corrected = await readSession(historyKey);
   assert.deepEqual(corrected.sets[0], {
     ...history.sets[0], load: { mode: 'assistance', value: 75, unit: 'lb' }, reps: 7,
     durationSeconds: 50, distance: { value: 25, unit: 'yd' },
@@ -202,14 +275,14 @@ void test('standalone loads existing files and writes only the selected or new w
   assert.equal((await edit('workout-edits', { ...historical, change: { kind: 'notes', original: '', value: 'Historical note' } })).status, 200);
   assert.equal((await edit('workout-edits', { ...historical, change: { kind: 'notes', original: '', value: 'Other note' } })).status, 400);
   assert.equal((await edit('workout-edits', { ...historical, change: { kind: 'remove', original: corrected.sets[0] } })).status, 200);
-  assert.deepEqual(parseWorkout(await readFile(oldPath, 'utf8')), { ...history, notes: 'Historical note', sets: [] });
+  assert.deepEqual(await readSession(historyKey), { ...history, notes: 'Historical note', sets: [] });
   const notesOnly = {
     date: journal.today, workoutId: null, newWorkoutId: makeId(), change: { kind: 'notes', original: '', value: 'Note only' },
   };
   assert.equal((await edit('workout-edits', notesOnly)).status, 200);
   assert.equal((await edit('workout-edits', notesOnly)).status, 200);
-  const notePath = join(root, journalFolder, 'Workouts', journal.today.slice(0, 4), `${journal.today}-3.json`);
-  const newWorkout = parseWorkout(await readFile(notePath, 'utf8'));
+  const notePath = `${journalFolder}/Workouts/${journal.today.slice(0, 4)}/${journal.today}-3.json`;
+  const newWorkout = await readSession(notePath);
   assert.equal(newWorkout.id, notesOnly.newWorkoutId);
   assert.equal(newWorkout.notes, 'Note only');
 
@@ -252,10 +325,10 @@ void test('standalone loads existing files and writes only the selected or new w
   assert.equal(dated.status, 200);
   const datedPath = (await dated.json() as { path: string }).path;
   assert.equal(datedPath, `${journalFolder}/Workouts/2024/${history.date}-2.json`);
-  const backdatedSet = parseWorkout(await readFile(join(root, datedPath), 'utf8')).sets[0];
+  const backdatedSet = (await readSession(datedPath)).sets[0];
   assert.equal(backdatedSet.durationSeconds, 75);
   assert.equal(backdatedSet.loggedAt, undefined);
-  const latest = parseWorkout(await readFile(notePath, 'utf8'));
+  const latest = await readSession(notePath);
   const timingPayload = { ...payload, exerciseId: starter.id, values: { time: '1:30' }, automaticSession: true };
   const latestSet = await post({ ...timingPayload, setId: makeId() });
   assert.equal(latestSet.status, 200, latestSet.ok ? undefined : await latestSet.text());
@@ -267,12 +340,13 @@ void test('standalone loads existing files and writes only the selected or new w
     sets: [{ ...active.workout.sets[0], loggedAt: new Date(Date.now() - 61 * 60_000).toISOString() }],
   };
   const earlierLoggedAt = new Date(Date.now() - 2 * 60 * 60_000).toISOString();
-  for (const { path } of [saved, second]) {
-    const absolutePath = join(root, path);
-    const workout = parseWorkout(await readFile(absolutePath, 'utf8'));
-    await writeFile(absolutePath, JSON.stringify({ ...workout, sets: workout.sets.map((set) => ({ ...set, loggedAt: earlierLoggedAt })) }));
-  }
-  await writeFile(notePath, JSON.stringify(idle));
+  await updateMonth(journalFolder, journal.today, desktopMonthWriter(root), files => {
+    for (const [i, { path, workout }] of files.entries()) {
+      if (path === saved.path || path === second.path) {
+        files[i] = { path, workout: { ...workout, sets: workout.sets.map(set => ({ ...set, loggedAt: earlierLoggedAt })) } };
+      } else if (path === notePath) files[i] = { path, workout: idle };
+    }
+  });
   const automatic = { ...timingPayload, workoutId: idle.id, setId: makeId() };
   const rolled = await post(automatic);
   assert.equal(rolled.status, 200);
@@ -320,10 +394,10 @@ void test('standalone progress and export use the active journal and preserve th
     { ...early.sets[0], id: makeId(), load: undefined, reps: 6 },
     { id: makeId(), exerciseId: missingId, exerciseName: 'Historic carry', distance: { value: 20, unit: 'yd' as const }, warmup: false },
   ] };
-  const earlyPath = join(folderPath, `${date}.json`);
-  const laterPath = join(folderPath, `${date}-2.json`);
-  await writeFile(earlyPath, JSON.stringify(early));
-  await writeFile(laterPath, JSON.stringify(later));
+  await writeFile(join(folderPath, `${date}.json`), JSON.stringify(early));
+  await writeFile(join(folderPath, `${date}-2.json`), JSON.stringify(later));
+  const earlyPath = join(folder, 'Workouts-legacy-v1', `${date}.json`);
+  const laterPath = join(folder, 'Workouts-legacy-v1', `${date}-2.json`);
   const { origin } = await open(root, 'kg');
   const csvPath = join(folder, 'Exports', 'rep-journal.csv');
   const initialExport = await fetch(`${origin}/api/exports`, {
@@ -439,7 +513,8 @@ void test('standalone progress and export use the active journal and preserve th
   const change = { kind: 'remove', original: later.sets[1] };
   const saved = await post('workout-edits', { date, workoutId: later.id, change });
   assert.equal(saved.status, 200);
-  assert.equal(parseWorkout(await readFile(laterPath, 'utf8')).sets.length, 2);
+  assert.equal((await readImportVault(root)).data.workouts.find(file => file.workout.id === later.id)!.workout.sets.length, 2);
+  assert.equal(await readFile(laterPath, 'utf8'), JSON.stringify(later));
   assert.equal(await readFile(backupPath, 'utf8'), toCsv(originalData));
   const { automaticCsvError } = await (await fetch(`${origin}/api/exports`)).json() as { automaticCsvError?: string };
   assert.ok(automaticCsvError);

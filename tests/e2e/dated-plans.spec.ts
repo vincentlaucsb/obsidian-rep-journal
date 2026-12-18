@@ -1,10 +1,11 @@
 import { expect, type Page } from '@playwright/test';
-import { readFile, readdir } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { mock } from 'node:test';
 import { startStandalone } from '../../scripts/standalone-server.ts';
-import { createWorkout, parseWorkout } from '../../src/model.ts';
+import { createWorkout } from '../../src/model.ts';
 import { exerciseId, exerciseName, test } from './obsidian.ts';
+import { readMonth } from './workout-files.ts';
 
 const originalDay = '2026-11-22';
 const reuseDay = '2026-11-25';
@@ -91,12 +92,15 @@ async function exerciseDatedPlans(page: Page, vault: string, reopen?: () => Prom
   await expect(primary).toContainText(`Up next · ${rowName}`);
   await expect(secondary).toContainText(`Up next · ${rowName}`);
 
-  const directory = join(vault, workoutsFolder);
-  const files = await readdir(directory);
-  expect(files).toContain(originalFile);
-  expect(files).toContain(secondFile);
-  const workouts = await Promise.all(files.map(async file => parseWorkout(await readFile(join(directory, file), 'utf8'))));
-  expect(workouts.flatMap(workout => workout.sets)).toMatchObject([{ exerciseId, reps: 5 }]);
+  const marker: unknown = JSON.parse(await readFile(join(vault, 'Rep Journal/Workouts/format.rj'), 'utf8'));
+  expect(marker).toMatchObject({ version: 1, months: ['2026-11'] });
+  const sessions = await readMonth(vault, originalDay);
+  expect(sessions).toHaveLength(3);
+  for (const name of [originalFile, secondFile]) {
+    const original: unknown = JSON.parse(await readFile(join(vault, 'Rep Journal/Workouts-legacy-v1/2026', name), 'utf8'));
+    expect(sessions.find(file => file.path === '2026/' + name)?.workout).toEqual(original);
+  }
+  expect(sessions.flatMap(file => file.workout.sets)).toMatchObject([{ exerciseId, reps: 5 }]);
 
   await viewPlan(primary);
   await control('Next section').click();

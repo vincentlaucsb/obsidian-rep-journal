@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import process from 'node:process';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { parseWorkout, createWorkout, exerciseFrontmatter, makeId, type Exercise } from '../src/model.ts';
+import { createWorkout, exerciseFrontmatter, makeId, type Exercise } from '../src/model.ts';
 import { starterExercises } from '../src/catalog.ts';
 import { exerciseFilename, journalSettingsFile } from '../src/journal-paths.ts';
 import { stringify } from 'yaml';
@@ -94,12 +94,18 @@ void test('apply uses the configured folder, numbers flat and yearly workouts, a
   const result = run(vault, ['--input', inputPath, '--apply']);
   assert.equal(result.status, 0);
   assert.partialDeepStrictEqual(result.output, { ok: true, mode: 'apply', issues: [] });
-  assert.deepEqual((await readdir(dir)).sort(), ['2026', legacyName]);
-  const yearlyNames = [existingYearlyName, `${testDate}-5.json`, `${testDate}-6.json`];
-  assert.deepEqual((await readdir(year)).sort(), yearlyNames);
-  assert.equal(await readFile(legacyPath, 'utf8'), legacyText);
-  const second = parseWorkout(await readFile(join(year, `${testDate}-5.json`), 'utf8'));
-  const third = parseWorkout(await readFile(join(year, `${testDate}-6.json`), 'utf8'));
+  const names = ['2026', '2026-11.csv', 'format.rj'];
+  assert.deepEqual((await readdir(dir)).sort(), names);
+  assert.deepEqual(await readdir(year), []);
+  assert.equal(await readFile(join(root, 'Workouts-legacy-v1', legacyName), 'utf8'), legacyText);
+  const current = await readImportVault(vault);
+  assert.deepEqual(current.issues, []);
+  assert.equal(current.csv, true);
+  assert.equal(current.data.workouts.length, 4);
+  const numbered = (i: number) => current.data.workouts.find(({ path }) =>
+    path === `${journalFolder}/Workouts/2026/${testDate}-${i}.json`)!.workout;
+  const second = numbered(5);
+  const third = numbered(6);
   assert.deepEqual(second.sets[0].load, { mode: 'weight', value: 135, unit: 'lb' });
   assert.deepEqual(third.sets[0].distance, { value: 500, unit: 'm' });
   assert.equal(third.sets[0].durationSeconds, 115);
@@ -111,8 +117,8 @@ void test('apply uses the configured folder, numbers flat and yearly workouts, a
     ok: true, mode: 'apply', issues: [], written: { exercises: [], workouts: [] },
     plan: { exercises: [], workouts: [] },
   });
-  assert.deepEqual((await readdir(dir)).sort(), ['2026', legacyName]);
-  assert.deepEqual((await readdir(year)).sort(), yearlyNames);
+  assert.deepEqual((await readdir(dir)).sort(), names);
+  assert.deepEqual((await readImportVault(vault)).data, current.data);
   assert.deepEqual(await readdir(unselected), ['broken.json']);
 });
 
@@ -285,7 +291,14 @@ void test('Garmin backfill previews without writes and fills only the matching r
   const vault = await seedGarminRides(root, '71001', '71002', '71003', '71004', '71005');
   const first = vault.data.workouts.find(({ workout }) => workout.id === garminIds['71001']);
   assert.ok(first);
-  const savedPath = join(root, first.path);
+  // Recreate pre-upgrade data to exercise a first-run backfill and migration.
+  const months = join(root, vault.folder, 'Workouts');
+  const savedPath = join(months, '2026-11.csv');
+  await unlink(savedPath);
+  await unlink(join(months, 'format.rj'));
+  await mkdir(join(months, '2026'));
+  for (const { path, workout } of vault.data.workouts) await writeFile(join(root, path), JSON.stringify(workout));
+  const source = join(root, first.path);
   const { workout } = first;
   const [ride] = workout.sets;
   const otherSet = { ...ride, id: makeId(), durationSeconds: 500 };
@@ -294,7 +307,7 @@ void test('Garmin backfill previews without writes and fills only the matching r
   const editedText = JSON.stringify(locallyEdited)
     .replace(`"id":"${ride.id}"`, `"sensor":1.234567890123456789,"id":"${ride.id}"`)
     .replace(/^\{/, '{"externalActivityIdentifier":9007199254740993,');
-  await writeFile(savedPath, editedText);
+  await writeFile(source, editedText);
   const input = backfillInput(...Object.keys(garminIds));
   const preview = runBackfill(root, input);
   assert.equal(preview.status, 0);
@@ -309,25 +322,27 @@ void test('Garmin backfill previews without writes and fills only the matching r
       { activityId: '71006', status: 'missing-workout' },
     ] },
   });
-  assert.equal(await readFile(savedPath, 'utf8'), editedText);
+  assert.equal(await readFile(source, 'utf8'), editedText);
   assert.deepEqual((await readdir(join(root, vault.folder))).sort(), ['Exercises', 'Workouts']);
-  const otherBytes = new Map(await Promise.all(vault.data.workouts.filter((entry) => entry.path !== first.path)
-    .map(async ({ path }) => [path, await readFile(join(root, path), 'utf8')] as const)));
 
   const malformed = runBackfill(root, { activities: [...input.activities, { activityId: '071006', elevationGain: { value: 10, unit: 'm' } }] }, true);
   assert.equal(malformed.status, 2);
-  assert.equal(await readFile(savedPath, 'utf8'), editedText);
+  assert.equal(await readFile(source, 'utf8'), editedText);
 
+  const unsupported = runBackfill(root, input, true);
+  assert.equal(unsupported.status, 1);
+  assert.match(JSON.stringify(unsupported.output), /precision|Unsupported workout field/);
+  assert.equal(await readFile(source, 'utf8'), editedText);
+  await writeFile(source, JSON.stringify(locallyEdited));
   const apply = runBackfill(root, input, true);
   assert.equal(apply.status, 0);
   assert.partialDeepStrictEqual(apply.output, { issues: [], written: { exercises: [], workouts: [{ path: first.path, setId: ride.id }] } });
-  const text = await readFile(savedPath, 'utf8');
-  assert.match(text, /"externalActivityIdentifier": 9007199254740993/);
-  assert.match(text, /"sensor": 1\.234567890123456789/);
-  assert.partialDeepStrictEqual(parseWorkout(text), {
-    ...locallyEdited, sets: [otherSet, { ...editedRide, elevationGain: { value: 0, unit: 'm' } }],
-  });
-  for (const [path, bytes] of otherBytes) assert.equal(await readFile(join(root, path), 'utf8'), bytes);
+  assert.equal(await readFile(join(root, first.path.replace('/Workouts/', '/Workouts-legacy-v1/')), 'utf8'), JSON.stringify(locallyEdited));
+  const after = await readImportVault(root);
+  assert.deepEqual(after.issues, []);
+  assert.equal(after.csv, true);
+  first.workout = { ...locallyEdited, sets: [otherSet, { ...editedRide, elevationGain: { value: 0, unit: 'm' } }] };
+  assert.deepEqual(after.data.workouts, vault.data.workouts);
   const csv = join(root, vault.folder, 'Exports', 'rep-journal.csv');
   assert.equal(await readFile(csv, 'utf8'), toCsv((await readImportVault(root)).data));
   const exportRevision = await stat(csv, { bigint: true });
@@ -364,12 +379,11 @@ void test('a Garmin backfill retry repairs the automatic CSV after a transient e
 void test('a workout changed during Garmin backfill is preserved even with the same size and timestamp', async (context) => {
   const root = await scratchVault(context);
   const vault = await seedGarminRides(root, '71001');
-  const [ride] = vault.data.workouts;
-  const path = join(root, ride.path);
+  const path = join(root, vault.folder, 'Workouts/2026-11.csv');
   const stamp = new Date('2026-11-20T10:00:00Z');
   await utimes(path, stamp, stamp);
   const before = await readFile(path, 'utf8');
-  const external = before.replace('1234', '1235');
+  const external = before.replace(',1234,', ',1235,');
   assert.notEqual(external, before);
   const plan = await planGarminElevation(backfillInput('71001'), vault);
   assert.equal(plan.activities[0].status, 'eligible');
@@ -379,4 +393,31 @@ void test('a workout changed during Garmin backfill is preserved even with the s
   assert.partialDeepStrictEqual(applied, { written: { workouts: [] }, issues: [{ code: 'VAULT_WORKOUT_CHANGED' }] });
   assert.equal(await readFile(path, 'utf8'), external);
   assert.deepEqual((await readdir(join(root, vault.folder))).sort(), ['Exercises', 'Workouts']);
+});
+
+void test('CSV CLI import, Garmin preview, update and no-op retry preserve all other fields and export bytes', async context => {
+  const root = await scratchVault(context);
+  const folder = join(root, 'Rep Journal', 'Workouts');
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, 'format.rj'), '{"version":1,"months":[]}');
+  const before = await seedGarminRides(root, '71001', '71002');
+  assert.deepEqual(before.issues, []);
+  assert.equal(before.data.workouts.length, 2);
+  const path = join(folder, '2026-11.csv');
+  const bytes = await readFile(path);
+  assert.deepEqual((await readdir(folder)).sort(), ['2026-11.csv', 'format.rj']);
+  const input = backfillInput('71001', '71002');
+  const preview = runBackfill(root, input);
+  assert.equal(preview.status, 0);
+  assert.deepEqual(await readFile(path), bytes);
+  assert.equal(runBackfill(root, input, true).status, 0);
+  const revision = (await stat(path, { bigint: true })).mtimeNs;
+  const expected = before.data.workouts.find(file => file.workout.id === garminIds['71001'])!;
+  expected.workout.sets[0].elevationGain = { value: 0, unit: 'm' };
+  assert.deepEqual((await readImportVault(root)).data, before.data);
+  assert.equal(await readFile(join(root, before.folder, 'Exports/rep-journal.csv'), 'utf8'), toCsv(before.data));
+  const retry = runBackfill(root, input, true);
+  assert.equal(retry.status, 0);
+  assert.partialDeepStrictEqual(retry.output, { written: { workouts: [] } });
+  assert.equal((await stat(path, { bigint: true })).mtimeNs, revision);
 });

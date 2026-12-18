@@ -12,13 +12,15 @@ import { parse, stringify } from 'yaml';
 import { readCatalogExercise } from '../src/catalog.ts';
 import { appendExerciseGuides } from '../src/exercise-guides.ts';
 import { automaticCsvFilename, toCsv } from '../src/exports.ts';
-import { datedWorkoutPaths, exerciseFilename, journalFolder, journalSettingsFile, nextWorkoutSession, normalizeJournalFolder, parseJournalFolder, workoutFilename } from '../src/journal-paths.ts';
-import { writeDesktopJournalSettings } from '../src/desktop-journal-settings.ts';
+import { exerciseFilename, journalFolder, journalSettingsFile, normalizeJournalFolder, parseJournalFolder } from '../src/journal-paths.ts';
+import { addSession, checkUniqueSessions, csvLayout, formatPath, monthPath, parsePartition, storageFile, updateMonth, type MonthWriter } from '../src/repo/partitions.ts';
+import { csvEngine } from '../src/quail.ts';
+import { updateDesktopJournalFile, writeDesktopJournalSettings } from '../src/desktop-journal-settings.ts';
 import {
   compareWorkouts, errorMessage, exerciseFrontmatter, isRecord, parseWorkout, readExercise,
   type Exercise, type ExerciseNote, type LedgerData, type Workout, type WorkoutFile,
 } from '../src/model.ts';
-import { diskFileRevision, unchangedRecords, type RecordRevisions } from '../src/repo/workout-snapshot.ts';
+import { diskFileRevision, type RecordRevisions } from '../src/repo/workout-snapshot.ts';
 import type { LedgerRecordCache, ParsedRecords } from '../src/repo/record-cache.ts';
 import { type ImportIssue, type WorkoutImportPlan } from '../src/workout-import.ts';
 
@@ -27,6 +29,7 @@ export interface ImportVault {
   folder: string;
   data: LedgerData;
   issues: ImportIssue[];
+  csv?: boolean;
 }
 
 interface WrittenRecords {
@@ -149,7 +152,7 @@ export async function readLiveImportExercise(root: string, path: string): Promis
   }
 }
 
-async function listRecords(root: string, section: string, kind: 'exercises' | 'workouts', date?: string): Promise<string[]> {
+async function listRecords(root: string, section: string, kind: 'exercises' | 'workouts'): Promise<string[]> {
   for (const directory of directoryPrefixes(section)) {
     if (!await directoryExists(join(root, directory))) return [];
   }
@@ -162,11 +165,12 @@ async function listRecords(root: string, section: string, kind: 'exercises' | 'w
     const entries = await readdir(join(root, folder), { withFileTypes: true });
     for (const entry of entries) {
       const path = `${folder}/${entry.name}`;
-      if (entry.isDirectory() && (kind === 'exercises' || (folder === section && (date ? entry.name === date.slice(0, 4) : /^\d{4}$/.test(entry.name))))) pending.push(path);
-      else if (entry.isFile() && entry.name.endsWith(extension)) paths.push(path);
+      if (entry.isDirectory() && (kind === 'exercises' || (folder === section && /^\d{4}$/.test(entry.name)))) pending.push(path);
+      else if (entry.isFile() && (entry.name.endsWith(extension) || (kind === 'workouts' && storageFile(entry.name)))) paths.push(path);
+      else if (entry.isSymbolicLink() && kind === 'workouts') throw new Error('Cannot verify linked workout path ' + path);
     }
   }
-  return date ? datedWorkoutPaths(date, paths) : paths.sort();
+  return paths.sort();
 }
 
 export function listWorkoutFiles(root: string, folder: string): Promise<string[]> {
@@ -247,28 +251,54 @@ export async function lockImportVault(root: string): Promise<
   return { release: () => unlink(path) };
 }
 
-export async function readImportVault(root: string, configuredFolder?: string, revisions?: RecordRevisions, cache?: LedgerRecordCache, date?: string): Promise<ImportVault> {
+export function readMonthlyVault(root: string, folder: string, cache?: LedgerRecordCache, date?: string): Promise<ImportVault> {
+  return readImportVault(root, folder, undefined, cache, date, true);
+}
+
+export async function readImportVault(root: string, configuredFolder?: string, revisions?: RecordRevisions, cache?: LedgerRecordCache, date?: string, requireMonthly = false): Promise<ImportVault> {
   const folder = configuredFolder === undefined ? await readJournalFolder(root) : normalizeJournalFolder(configuredFolder);
   const issues: ImportIssue[] = [];
   const workoutPaths: string[] = [];
   const workoutsFolder = `${folder}/Workouts`;
   try {
-    workoutPaths.push(...await (date ? listRecords(root, workoutsFolder, 'workouts', date) : listWorkoutFiles(root, folder)));
+    workoutPaths.push(...await listWorkoutFiles(root, folder));
   } catch (error: unknown) {
     issues.push({ code: 'VAULT_DIRECTORY_UNREADABLE', path: workoutsFolder, message: errorMessage(error) });
   }
 
-  if (!date) cache?.workouts.retain(workoutPaths);
+  const csv = workoutPaths.some(storageFile);
+  if (!date) {
+    cache?.workouts.retain(workoutPaths);
+    cache?.partitions.retain(workoutPaths);
+    if (!csv) cache?.index.validate([]);
+  }
+  async function readMonths(): Promise<WorkoutFile[]> {
+    try {
+      await requireCsvLayout(root, folder, workoutPaths);
+      const engine = await csvEngine();
+      const paths = workoutPaths.filter(path => path !== formatPath(folder) && (!date || path === monthPath(folder, date)));
+      const groups = await readRecords(paths, async path => ({
+        path, files: await readRecord(root, path, text => parsePartition(engine, folder, path, text), revisions, cache?.partitions),
+      }), 'workout partition', entry => entry.path, issues);
+      const files = groups.flatMap(group => group.files);
+      if (cache && !date) cache.index.validate(groups.map(group => group.files));
+      else checkUniqueSessions(files);
+      return date ? files.filter(file => file.workout.date === date) : files;
+    } catch (error) {
+      issues.push({ code: 'VAULT_RECORD_UNREADABLE', path: workoutsFolder, message: errorMessage(error) });
+      return [];
+    }
+  }
   const [exercises, workouts] = await Promise.all([
     readImportExercises(root, folder, issues, revisions, cache),
-    readRecords<WorkoutFile>(workoutPaths, async (path) => {
+    csv || requireMonthly ? readMonths() : readRecords<WorkoutFile>(workoutPaths, async (path) => {
       const workout = await readRecord(root, path, parseWorkout, revisions, cache?.workouts);
       return date && workout.date !== date ? null : { path, workout };
     }, 'workout', ({ workout }) => workout.id, issues),
   ]);
   issues.sort((a, b) => a.path.localeCompare(b.path));
   return {
-    root, folder,
+    root, folder, csv,
     data: {
       exercises,
       workouts: workouts.sort((a, b) => compareWorkouts(a.workout, b.workout)),
@@ -301,16 +331,9 @@ async function recordRevision(root: string, path: string): Promise<string | unde
 async function readRecord<T>(root: string, path: string, parse: (text: string) => T, revisions?: RecordRevisions, cache?: ParsedRecords<T>): Promise<T> {
   const revision = cache || revisions ? await recordRevision(root, path).catch(() => undefined) : undefined;
   revisions?.set(path, revision);
-  const read = () => readFile(join(root, path), 'utf8');
+  const read = async () => storageFile(path) ? new TextDecoder('utf-8', { fatal: true }).decode(await readFile(join(root, path)))
+    : readFile(join(root, path), 'utf8');
   return cache ? cache.read(path, revision, read, parse) : parse(await read());
-}
-
-export async function unchangedImportVaultRecords(root: string, folder: string, revisions: RecordRevisions, committedPath: string): Promise<boolean> {
-  const [exercises, workouts] = await Promise.all([
-    listRecords(root, `${folder}/Exercises`, 'exercises'),
-    listWorkoutFiles(root, folder),
-  ]);
-  return unchangedRecords([...exercises, ...workouts], revisions, committedPath, (path) => recordRevision(root, path));
 }
 
 export async function writeNewFile(path: string, text: string): Promise<void> {
@@ -352,21 +375,6 @@ async function saveNewExercise(root: string, path: string, exercise: Exercise): 
   }
 }
 
-async function saveNewWorkout(root: string, path: string, workout: Workout): Promise<'written' | 'same' | 'occupied'> {
-  const absolute = join(root, path);
-  try {
-    await writeNewFile(absolute, `${JSON.stringify(workout, null, 2)}\n`);
-    return 'written';
-  } catch (error: unknown) {
-    if (!hasErrorCode(error, 'EEXIST')) throw error;
-    if (!(await lstat(absolute)).isFile()) throw new Error('Expected a workout file.');
-    const existing = parseWorkout(await readFile(absolute, 'utf8'));
-    if (existing.id !== workout.id) return 'occupied';
-    if (isDeepStrictEqual(existing, workout)) return 'same';
-    throw new Error('This workout ID was saved with different content. Replan the import and resolve the conflict.');
-  }
-}
-
 export async function ensureDirectory(root: string, folder: string, section: string): Promise<void> {
   for (const path of directoryPrefixes(`${folder}/${section}`)) {
     const absolute = join(root, path);
@@ -395,6 +403,16 @@ export async function writeAutomaticCsv({ root, folder, data }: ImportVault): Pr
   if (text !== previous.toString('utf8')) await replaceVaultFile(file, previous, text);
 }
 
+export function desktopMonthWriter(root: string): MonthWriter {
+  return (path, update) => updateDesktopJournalFile(fs, join(root, path), { label: path, waitForLock: true }, randomUUID(), wait, update);
+}
+
+export async function requireCsvLayout(root: string, folder: string, paths: string[]): Promise<void> {
+  if (!await csvLayout(folder, paths, path => readFile(join(root, path), 'utf8'))) {
+    throw new Error('Missing ' + formatPath(folder) + '. Finish syncing and reopen the journal.');
+  }
+}
+
 export async function writeImportVault(vault: ImportVault, plan: WorkoutImportPlan): Promise<{
   written: WrittenRecords; skippedWorkoutIds: string[]; issues: ImportIssue[];
 }> {
@@ -404,6 +422,8 @@ export async function writeImportVault(vault: ImportVault, plan: WorkoutImportPl
   const issues: ImportIssue[] = [];
   let path: string = folder;
   try {
+    if (!vault.csv) throw new Error('Migrate workouts to CSV before applying changes.');
+    if (vault.issues.length) throw new Error(vault.issues[0].message);
     if (plan.exercises.length) {
       path = `${folder}/Exercises`;
       await ensureDirectory(root, folder, 'Exercises');
@@ -417,29 +437,18 @@ export async function writeImportVault(vault: ImportVault, plan: WorkoutImportPl
       }
     }
 
-    const pathsForDate = new Map<string, Set<string>>();
-    for (const { path: existingPath } of vault.data.workouts) {
-      const date = existingPath.slice(existingPath.lastIndexOf('/') + 1).slice(0, 10);
-      const existingPaths = pathsForDate.get(date) ?? new Set<string>();
-      existingPaths.add(existingPath);
-      pathsForDate.set(date, existingPaths);
-    }
+    const groups = new Map<string, Workout[]>();
     for (const workout of plan.workouts) {
-      const section = `Workouts/${workout.date.slice(0, 4)}`;
-      path = `${folder}/${section}`;
-      await ensureDirectory(root, folder, section);
-      const paths = pathsForDate.get(workout.date) ?? new Set<string>();
-      pathsForDate.set(workout.date, paths);
-      let session = nextWorkoutSession(workout.date, [...paths]);
-      while (true) {
-        path = `${folder}/${section}/${workoutFilename(workout.date, session)}`;
-        const result = await saveNewWorkout(root, path, workout);
-        paths.add(path);
-        if (result === 'written') written.workouts.push({ workoutId: workout.id, path });
-        if (result === 'same') skippedWorkoutIds.push(workout.id);
-        if (result !== 'occupied') break;
-        session++;
-      }
+      const month = workout.date.slice(0, 7);
+      const group = groups.get(month) ?? [];
+      group.push(workout);
+      groups.set(month, group);
+    }
+    for (const [month, group] of groups) {
+      path = monthPath(folder, month);
+      const saved = await updateMonth(folder, month, desktopMonthWriter(root), files =>
+        group.map(workout => addSession(folder, files, workout)));
+      for (const file of saved) written.workouts.push({ workoutId: file.workout.id, path: file.path });
     }
   } catch (error: unknown) {
     issues.push({

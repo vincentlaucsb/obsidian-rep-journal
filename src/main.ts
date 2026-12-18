@@ -107,17 +107,20 @@ export default class RepJournalPlugin extends Plugin {
 
   private createRepository(root: string): LedgerRepository {
     const { vault } = this.app;
+    const checkFolder = async () => readJournalFolder(await this.readJournalSettings()) === root;
     const { adapter } = vault;
     if (Platform.isDesktop && adapter instanceof FileSystemAdapter) {
       const fs = require('node:fs/promises');
       const wait = (delay: number) => new Promise<void>((resolve) => { window.setTimeout(resolve, delay); });
-      return new LedgerRepository(vault, root, this.desktopVaultStat(), (path) => fs.readFile(adapter.getFullPath(path), 'utf8'),
+      return new LedgerRepository(vault, root, this.desktopVaultStat(), async (path) => /\.(?:csv|rj)$/.test(path)
+        ? new TextDecoder('utf-8', { fatal: true }).decode(await fs.readFile(adapter.getFullPath(path)))
+        : fs.readFile(adapter.getFullPath(path), 'utf8'),
         {
           dayWorkout: (path, update) => updateDesktopJournalFile(fs, adapter.getFullPath(path), { label: path, waitForLock: true }, makeId(), wait, update),
           withAutomaticCsvLock: (write) => withDesktopAutomaticCsvLock(fs, adapter.getFullPath(automaticCsvLockTarget), wait, write),
-        });
+        }, checkFolder);
     }
-    return new LedgerRepository(vault, root);
+    return new LedgerRepository(vault, root, undefined, undefined, undefined, checkFolder);
   }
 
   private desktopVaultStat() {
@@ -243,21 +246,21 @@ export default class RepJournalPlugin extends Plugin {
       if (affects(file)) refresh();
     };
     let workoutTimer: number | undefined;
-    const changedWorkouts = new Set<string>();
     const onWorkoutPath = (path: unknown): void => {
-      if (typeof path !== 'string' || !this.repository || !isWorkoutFilePath(path, this.repository.root)) return;
-      changedWorkouts.add(path);
+      if (typeof path !== 'string' || !this.repository) return;
+      const root = this.repository.root;
+      if (!(path.startsWith(root + '/Workouts/') && /\.(?:csv|rj)$/i.test(path)) && !isWorkoutFilePath(path, root)) return;
+      // A table event may invalidate any number of logical sessions.
       if (workoutTimer !== undefined) return;
       workoutTimer = hostWindow.setTimeout(() => {
         workoutTimer = undefined;
-        const paths = [...changedWorkouts];
-        changedWorkouts.clear();
-        for (const view of this.journalViews()) void view.refreshWorkoutFiles(paths).catch(() => undefined);
+        for (const view of this.journalViews()) void view.refreshWorkoutFiles(null).catch(() => undefined);
       }, 150);
     };
     // Raw adapter notifications also cover files absent from Obsidian's file index.
     const events: Events = vault;
     this.registerEvent(events.on('raw', (path: unknown) => {
+      if (path === journalSettingsFile) refresh();
       if (typeof path === 'string') this.adapter?.recordChanged(path);
       onWorkoutPath(path);
     }));

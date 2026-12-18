@@ -41,11 +41,51 @@ jobs:
       - name: Install Obsidian 1.15.0
         shell: pwsh
         run: ./scripts/install-test-obsidian.ps1
+      - name: Install the offline CSV test browser
+        run: npx playwright install chromium --only-shell
       - run: npm run test:ui
       - name: Upload Playwright diagnostics
-        if: failure()
+        if: failure() && !cancelled()
+        id: diagnostics
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: obsidian-ui-results
-          path: test-results/
-          retention-days: 7
+          path: |
+            test-results/
+            ui-report/
+          retention-days: 14
+      - name: Link failure screenshots and traces
+        if: failure() && steps.diagnostics.outputs.artifact-url
+        shell: bash
+        run: echo '[Download the UI failure report, screenshots and traces](${{ steps.diagnostics.outputs.artifact-url }})' >> "$GITHUB_STEP_SUMMARY"
+
+  visual:
+    name: Screenshot gallery
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.x
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install chromium --only-shell
+      - run: npm run test:visual
+      - name: Upload gallery and visual differences
+        if: "!cancelled()"
+        id: gallery
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screenshot-gallery
+          path: |
+            visual-results/
+            visual-report/
+            tests/visual-baselines/
+          retention-days: 14
+      - name: Link screenshot gallery
+        if: "!cancelled() && steps.gallery.outputs.artifact-url"
+        shell: bash
+        run: echo '[Download the gallery, report and visual differences](${{ steps.gallery.outputs.artifact-url }})' >> "$GITHUB_STEP_SUMMARY"

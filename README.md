@@ -36,7 +36,7 @@ To add a reading manually, expand **Heart rate & intensity (optional)** when log
 
 ## Progress and export
 
-Open Progress from a workout to expand that session's history and select its strength chart point when available. **Menu → Progress** starts at the latest session. The chart opens on **1Y**, or **Max** if the selected point is older. Use the range controls, select a point, or use **Previous** and **Next** to see the date, value and recorded set. The chart plots the mean of the Epley and Brzycki estimates for eligible sets of 2–10 reps and shades the range between them. Logged singles show the weight lifted. Exercise history lists all recorded sets and keeps their logged units. Trophy badges identify the rep count that earned a record, such as **8-rep PR**. Search by exercise name or alias and filter by grouped tags. **Edit exercise** opens the exercise settings.
+Open Progress from a workout to expand that session's history and select its strength chart point when available. **Menu → Progress** starts at the latest session. The chart opens on **1Y**, or **Max** if the selected point is older. Use the range controls, select a point, or use **Previous** and **Next** to see the date, value and recorded set. The chart plots the mean of the Epley and Brzycki estimates for eligible sets of 2–10 reps and shades the range between them. Logged singles show the weight lifted. Exercise history keeps logged units and opens the group of 50 sessions containing your selection. Choose **Show older sessions** or **Show newer sessions** to extend it. Trophy badges identify the rep count that earned a record, such as **8-rep PR**. Search by exercise name or alias and filter by grouped tags. **Edit exercise** opens the exercise settings.
 
 The 1RM chart runs locally. Obsidian embeds the svgplot WebAssembly renderer in the plugin. The standalone app serves the renderer from its local HTTP server. See [WASM source, checksum and offline verification](docs/WASM.md).
 
@@ -87,16 +87,20 @@ Choose **Measurement system** in **Obsidian Settings → Rep Journal** or **Menu
 
 The plugin, standalone app, and importer use the same journal folder. It defaults to `Rep Journal`. To use a different folder, set **Journal folder** in **Settings → Rep Journal** or edit `.rep-journal.json` at the vault root. Use a vault-relative path such as `Training/Rep Journal`. After editing the file directly, reload the Obsidian plugin. After any folder change, restart the standalone server and reload its browser tab.
 
-Exercise definitions are Markdown notes in `Exercises`. New workouts are JSON files in `Workouts/YYYY`, with the year taken from the workout date. Existing workouts directly under `Workouts` remain available for reading and editing. If your records are under the former `Set Ledger` folder, set the journal folder to `Set Ledger` or move the records to your configured folder yourself.
+Exercise definitions are Markdown notes in `Exercises`. Workouts use monthly CSV. **The first journal open automatically upgrades existing workout JSON.** Before upgrading, finish syncing, back up the vault and close other writers. Use one updated device first. Rep Journal checks the conversion and keeps originals in `Workouts-legacy-v1`. See [migration, recovery and backup cleanup](docs/DATA.md#switch-to-monthly-csv) before resuming sync.
 
-With Obsidian Sync, enable **Sync all other types** on each device so workouts travel with your exercise notes. If a connected vault excludes JSON, Rep Journal shows a cloud warning in the journal header and its plugin settings. An open journal picks up new workout files automatically and preserves an entry you’re editing. Use **Refresh workout log** in Obsidian’s command palette to refresh manually and update the automatic CSV. Obsidian Sync uses the latest modified version when a JSON file has conflicting edits. Enable **Show all file types** in Files and links to see exports in Obsidian’s file explorer. See [Obsidian Sync settings](https://obsidian.md/help/sync/settings) and the [data format](docs/DATA.md).
+If your records are under the former `Set Ledger` folder, set the journal folder to `Set Ledger` or move the records to your configured folder yourself.
+
+With Obsidian Sync, enable **Sync all other types** on each device so workouts travel with your exercise notes. If a connected vault excludes workout files, Rep Journal shows a cloud warning in the journal header and its plugin settings. An open journal picks up new workout files automatically and preserves an entry you’re editing. Use **Refresh workout log** in Obsidian’s command palette to refresh manually and update the automatic CSV. Before migrating, close journal writers and pause Sync everywhere. Update all devices before resuming. Avoid simultaneous edits to a month on different devices because a single CSV contains all its sessions. Enable **Show all file types** in Files and links to see exports in Obsidian’s file explorer. See [Obsidian Sync settings](https://obsidian.md/help/sync/settings) and the [data format](docs/DATA.md).
 
 ## Install a local build
 
 Run `npm ci` and `npm run build` with Node 22.18 or later. Copy `main.js`, `manifest.json`, and `styles.css` into `<vault>/<config-folder>/plugins/rep-journal/` (`.obsidian` is the usual config folder). Reload Obsidian, enable **Rep Journal** under **Community plugins**, and run **Open workout log** from the command palette.
 
-Rep Journal is an early preview. Automated tests cover storage, exports, and calculations. Live testing across desktop and mobile is pending.
+Rep Journal is an early preview. The [engineering report](docs/PERFORMANCE.md) covers measured latency, storage and migration verification. Native mobile and live Sync testing remain pending.
 
 ## Development
 
 Run `npm run dev` to rebuild the plugin on source changes. Use a separate test vault and run `npm run lint`, `npm test`, and `npm run build` before opening a pull request. Rep Journal is licensed under [MIT](LICENSE).
+
+See the [engineering report](docs/PERFORMANCE.md), [reproducible benchmarks](docs/BENCHMARKS.md), [Progress](docs/PROGRESS.md), [Quail CSV integration](docs/CSV.md) and [UI tests and screenshot reviews](docs/UI-TESTING.md#screenshot-gallery).

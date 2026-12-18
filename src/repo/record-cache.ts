@@ -1,4 +1,5 @@
-import type { ExerciseNote, Workout } from '../model.ts';
+import { PartitionIndex } from './partitions.ts';
+import type { ExerciseNote, Workout, WorkoutFile } from '../model.ts';
 
 export class ParsedRecords<T> {
   private readonly entries = new Map<string, { revision?: string; text?: string; value: T }>();
@@ -20,6 +21,8 @@ export class ParsedRecords<T> {
 }
 
 export class LedgerRecordCache {
+  readonly index = new PartitionIndex();
+  readonly partitions = new ParsedRecords<WorkoutFile[]>();
   readonly workouts = new ParsedRecords<Workout>();
   readonly exercises = new ParsedRecords<ExerciseNote | null>();
 }

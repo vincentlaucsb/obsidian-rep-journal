@@ -31,9 +31,14 @@ const weekMs = 7 * 24 * 60 * 60 * 1000;
 
 export function weeklyVolume(history: ReadonlyArray<{ date: string; sets: readonly WorkoutSet[] }>, unit: WeightUnit): WeeklyVolume[] {
   const weeks = new Map<number, WeeklyVolume>();
+  let earliest = Infinity;
+  let lastWeek = -Infinity;
   for (const { date: workoutDate, sets } of history) {
     const date = new Date(workoutDate);
     const monday = date.setUTCDate(date.getUTCDate() - (date.getUTCDay() + 6) % 7);
+    earliest = Math.min(earliest, monday);
+    lastWeek = Math.max(lastWeek, monday);
+    if (monday < lastWeek - 11 * weekMs) continue;
     const week = weeks.get(monday) ?? { date: date.toISOString().slice(0, 10), sets: 0, reps: 0, weight: 0 };
     week.sets += sets.length;
     for (const { reps = 0, load } of sets) {
@@ -44,10 +49,7 @@ export function weeklyVolume(history: ReadonlyArray<{ date: string; sets: readon
     }
     weeks.set(monday, week);
   }
-  const dates = [...weeks.keys()].sort((a, b) => a - b);
-  const lastWeek = dates.at(-1);
-  if (lastWeek === undefined) return [];
-  const firstWeek = Math.max(dates[0], lastWeek - 11 * weekMs);
+  const firstWeek = Math.max(earliest, lastWeek - 11 * weekMs);
   const result: WeeklyVolume[] = [];
   for (let monday = firstWeek; monday <= lastWeek; monday += weekMs) {
     result.push(weeks.get(monday) ?? { date: new Date(monday).toISOString().slice(0, 10), sets: 0, reps: 0, weight: 0 });
@@ -56,14 +58,18 @@ export function weeklyVolume(history: ReadonlyArray<{ date: string; sets: readon
 }
 
 export function exactRepRecords(workouts: readonly Workout[], exerciseId?: string): Map<string, Set<WorkoutSet>> {
+  return chronologicalRecords([...workouts].sort(compareWorkouts), exerciseId);
+}
+
+export function chronologicalRecords(workouts: Iterable<Pick<Workout, 'id' | 'sets'>>, exerciseId?: string): Map<string, Set<WorkoutSet>> {
   const best = new Map<string, { value: number; unit: WeightUnit }>();
   const records = new Map<string, Set<WorkoutSet>>();
-  for (const workout of [...workouts].sort(compareWorkouts)) {
+  for (const workout of workouts) {
     for (const set of workout.sets) {
       const { load, reps } = set;
       if (set.warmup || (exerciseId !== undefined && set.exerciseId !== exerciseId) || !reps ||
         (load?.mode !== 'weight' && load?.mode !== 'added') || load.value <= 0) continue;
-      const key = JSON.stringify([set.exerciseId, load.mode, reps]);
+      const key = set.exerciseId + '/' + load.mode + '/' + reps;
       const previous = best.get(key);
       if (previous) {
         const weight = convertWeight(load.value, load.unit, previous.unit);
@@ -95,18 +101,23 @@ export function exerciseHistory(workouts: Workout[], exerciseId: string): Exerci
 }
 
 export function progressExercises(data: LedgerData): ExerciseChoice[] {
-  const catalog = new Map<string, ExerciseChoice>(data.exercises.map((exercise) => [exercise.id, exercise]));
   const workouts = data.workouts.map(({ workout }) => workout).sort((a, b) => compareWorkouts(b, a));
-  for (const workout of workouts) {
-    for (const set of workout.sets) {
-      if (catalog.has(set.exerciseId)) continue;
-      catalog.set(set.exerciseId, {
-        id: set.exerciseId, name: set.exerciseName, aliases: [], equipment: '', archived: false, missingNote: true,
-        loadMode: set.load?.mode ?? 'bodyweight',
-        unit: set.load && set.load.mode !== 'bodyweight' ? set.load.unit : 'lb',
-        measurements: setMeasurements(set), tags: [],
-      });
-    }
+  function* latestFirst() {
+    for (const workout of workouts) yield* workout.sets;
+  }
+  return exerciseCatalog(data.exercises, latestFirst());
+}
+
+export function exerciseCatalog(exercises: ExerciseChoice[], latest: Iterable<WorkoutSet>): ExerciseChoice[] {
+  const catalog = new Map<string, ExerciseChoice>(exercises.map((exercise) => [exercise.id, exercise]));
+  for (const set of latest) {
+    if (catalog.has(set.exerciseId)) continue;
+    catalog.set(set.exerciseId, {
+      id: set.exerciseId, name: set.exerciseName, aliases: [], equipment: '', archived: false, missingNote: true,
+      loadMode: set.load?.mode ?? 'bodyweight',
+      unit: set.load && set.load.mode !== 'bodyweight' ? set.load.unit : 'lb',
+      measurements: setMeasurements(set), tags: [],
+    });
   }
   return [...catalog.values()].sort((a, b) => a.name.localeCompare(b.name));
 }

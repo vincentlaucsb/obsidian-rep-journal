@@ -1,0 +1,88 @@
+{
+  "suite": "memory",
+  "repetitions": 1,
+  "dominant": false,
+  "node": "v25.9.0",
+  "platform": "win32",
+  "cpu": "12th Gen Intel(R) Core(TM) i5-12400",
+  "results": [
+    {
+      "count": 100000,
+      "fixtureOnly": {
+        "heapUsed": 48439576,
+        "external": 13035716,
+        "arrayBuffers": 22955,
+        "rss": 286560256
+      },
+      "loaded": {
+        "heapUsed": 81332640,
+        "external": 13066355,
+        "arrayBuffers": 22955,
+        "rss": 291684352
+      },
+      "indexed": {
+        "heapUsed": 85540552,
+        "external": 13066355,
+        "arrayBuffers": 22955,
+        "rss": 293347328
+      },
+      "two": {
+        "heapUsed": 87597160,
+        "external": 13066355,
+        "arrayBuffers": 22955,
+        "rss": 293363712
+      },
+      "browsed": {
+        "heapUsed": 99180400,
+        "external": 13066355,
+        "arrayBuffers": 22955,
+        "rss": 293859328
+      },
+      "released": {
+        "heapUsed": 10746632,
+        "external": 13066355,
+        "arrayBuffers": 22955,
+        "rss": 253378560
+      }
+    },
+    {
+      "count": 500000,
+      "fixtureOnly": {
+        "heapUsed": 201313928,
+        "external": 13066355,
+        "arrayBuffers": 22955,
+        "rss": 621875200
+      },
+      "loaded": {
+        "heapUsed": 360296392,
+        "external": 13066355,
+        "arrayBuffers": 22955,
+        "rss": 636874752
+      },
+      "indexed": {
+        "heapUsed": 380663272,
+        "external": 13066355,
+        "arrayBuffers": 22955,
+        "rss": 637497344
+      },
+      "two": {
+        "heapUsed": 390559896,
+        "external": 13066355,
+        "arrayBuffers": 22955,
+        "rss": 637980672
+      },
+      "browsed": {
+        "heapUsed": 442986728,
+        "external": 13066355,
+        "arrayBuffers": 22955,
+        "rss": 664592384
+      },
+      "released": {
+        "heapUsed": 10892312,
+        "external": 13066355,
+        "arrayBuffers": 22955,
+        "rss": 465174528
+      }
+    }
+  ]
+}

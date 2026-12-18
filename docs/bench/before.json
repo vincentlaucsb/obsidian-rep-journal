@@ -1,0 +1,622 @@
+{
+  "suite": "all",
+  "repetitions": 7,
+  "dominant": false,
+  "node": "v25.9.0",
+  "platform": "win32",
+  "cpu": "12th Gen Intel(R) Core(TM) i5-12400",
+  "results": [
+    {
+      "count": 1000,
+      "storage": {
+        "workoutBytes": 347477,
+        "workoutFiles": 50,
+        "journalBytes": 381979,
+        "withExport": 586774
+      },
+      "samples": {
+        "ingest": {
+          "median": 8.275,
+          "p95": 25.919,
+          "reads": 146,
+          "metadata": 151,
+          "readBytes": 381979,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "reload": {
+          "median": 1.52,
+          "p95": 3.525,
+          "reads": 0,
+          "metadata": 151,
+          "readBytes": 0,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "readProgress": {
+          "median": 3.013,
+          "p95": 4.119,
+          "reads": 0,
+          "metadata": 151,
+          "readBytes": 0,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "externalEdit": {
+          "median": 2.843,
+          "p95": 2.843,
+          "reads": 1,
+          "metadata": 151,
+          "readBytes": 364,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "refreshExport": {
+          "median": 7.824,
+          "p95": 13.666,
+          "reads": 148,
+          "metadata": 6,
+          "readBytes": 586943,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "insert": {
+          "median": 0.366,
+          "p95": 10.139,
+          "reads": 2,
+          "metadata": 1,
+          "readBytes": 527,
+          "writtenBytes": 465,
+          "exportBytes": 0
+        },
+        "afterInsert": {
+          "median": 4.543,
+          "p95": 10.867,
+          "reads": 2,
+          "metadata": 153,
+          "readBytes": 205260,
+          "writtenBytes": 0,
+          "exportBytes": 204999
+        },
+        "edit": {
+          "median": 1.419,
+          "p95": 4.454,
+          "reads": 1,
+          "metadata": 154,
+          "readBytes": 465,
+          "writtenBytes": 465,
+          "exportBytes": 0
+        },
+        "afterEdit": {
+          "median": 2.923,
+          "p95": 7.164,
+          "reads": 2,
+          "metadata": 147,
+          "readBytes": 205464,
+          "writtenBytes": 0,
+          "exportBytes": 204999
+        },
+        "delete": {
+          "median": 1.423,
+          "p95": 2.923,
+          "reads": 2,
+          "metadata": 154,
+          "readBytes": 930,
+          "writtenBytes": 169,
+          "exportBytes": 0
+        },
+        "afterDelete": {
+          "median": 2.932,
+          "p95": 6.105,
+          "reads": 2,
+          "metadata": 147,
+          "readBytes": 205168,
+          "writtenBytes": 0,
+          "exportBytes": 204795
+        },
+        "firstReport": {
+          "median": 0.623,
+          "p95": 0.623,
+          "reads": 0,
+          "metadata": 0,
+          "readBytes": 0,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "firstSwitch": {
+          "median": 0.437,
+          "p95": 0.437,
+          "reads": 0,
+          "metadata": 0,
+          "readBytes": 0,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "analytics": {
+          "median": 0.559,
+          "p95": 0.672,
+          "reads": 0,
+          "metadata": 0,
+          "readBytes": 0,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "exportCpu": {
+          "median": 2.41,
+          "p95": 3.311,
+          "reads": 0,
+          "metadata": 0,
+          "readBytes": 0,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        }
+      },
+      "memory": {
+        "startHeap": 10609448,
+        "retainedHeap": 12298912,
+        "peakRssKiB": 112500,
+        "gcEvents": 14,
+        "gcMs": 12.983
+      }
+    },
+    {
+      "count": 10000,
+      "storage": {
+        "workoutBytes": 3474200,
+        "workoutFiles": 508,
+        "journalBytes": 3508702,
+        "withExport": 5554788
+      },
+      "samples": {
+        "ingest": {
+          "median": 44.389,
+          "p95": 50.597,
+          "reads": 604,
+          "metadata": 609,
+          "readBytes": 3508702,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "reload": {
+          "median": 4.691,
+          "p95": 8.486,
+          "reads": 0,
+          "metadata": 609,
+          "readBytes": 0,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "readProgress": {
+          "median": 7.526,
+          "p95": 8.536,
+          "reads": 0,
+          "metadata": 609,
+          "readBytes": 0,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "externalEdit": {
+          "median": 5.394,
+          "p95": 5.394,
+          "reads": 1,
+          "metadata": 609,
+          "readBytes": 364,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "refreshExport": {
+          "median": 60.339,
+          "p95": 62.462,
+          "reads": 606,
+          "metadata": 6,
+          "readBytes": 5554957,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "insert": {
+          "median": 0.31,
+          "p95": 0.437,
+          "reads": 2,
+          "metadata": 1,
+          "readBytes": 527,
+          "writtenBytes": 465,
+          "exportBytes": 0
+        },
+        "afterInsert": {
+          "median": 29.631,
+          "p95": 33.505,
+          "reads": 2,
+          "metadata": 611,
+          "readBytes": 2046551,
+          "writtenBytes": 0,
+          "exportBytes": 2046290
+        },
+        "edit": {
+          "median": 8.436,
+          "p95": 9.273,
+          "reads": 1,
+          "metadata": 612,
+          "readBytes": 465,
+          "writtenBytes": 465,
+          "exportBytes": 0
+        },
+        "afterEdit": {
+          "median": 23.256,
+          "p95": 23.802,
+          "reads": 2,
+          "metadata": 605,
+          "readBytes": 2046755,
+          "writtenBytes": 0,
+          "exportBytes": 2046290
+        },
+        "delete": {
+          "median": 7.35,
+          "p95": 8.509,
+          "reads": 2,
+          "metadata": 612,
+          "readBytes": 930,
+          "writtenBytes": 169,
+          "exportBytes": 0
+        },
+        "afterDelete": {
+          "median": 23.932,
+          "p95": 24.997,
+          "reads": 2,
+          "metadata": 605,
+          "readBytes": 2046459,
+          "writtenBytes": 0,
+          "exportBytes": 2046086
+        },
+        "firstReport": {
+          "median": 4.269,
+          "p95": 4.269,
+          "reads": 0,
+          "metadata": 0,
+          "readBytes": 0,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "firstSwitch": {
+          "median": 3.597,
+          "p95": 3.597,
+          "reads": 0,
+          "metadata": 0,
+          "readBytes": 0,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "analytics": {
+          "median": 3.745,
+          "p95": 5.49,
+          "reads": 0,
+          "metadata": 0,
+          "readBytes": 0,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "exportCpu": {
+          "median": 20.77,
+          "p95": 22.802,
+          "reads": 0,
+          "metadata": 0,
+          "readBytes": 0,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        }
+      },
+      "memory": {
+        "startHeap": 20031728,
+        "retainedHeap": 24616520,
+        "peakRssKiB": 255872,
+        "gcEvents": 20,
+        "gcMs": 36.243
+      }
+    },
+    {
+      "count": 50000,
+      "storage": {
+        "workoutBytes": 17371112,
+        "workoutFiles": 2566,
+        "journalBytes": 17405614,
+        "withExport": 27635676
+      },
+      "samples": {
+        "ingest": {
+          "median": 222.697,
+          "p95": 238.25,
+          "reads": 2662,
+          "metadata": 2675,
+          "readBytes": 17405614,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "reload": {
+          "median": 19.933,
+          "p95": 34.241,
+          "reads": 0,
+          "metadata": 2675,
+          "readBytes": 0,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "readProgress": {
+          "median": 32.895,
+          "p95": 35.934,
+          "reads": 0,
+          "metadata": 2675,
+          "readBytes": 0,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "externalEdit": {
+          "median": 20.21,
+          "p95": 20.21,
+          "reads": 1,
+          "metadata": 2675,
+          "readBytes": 364,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "refreshExport": {
+          "median": 263.867,
+          "p95": 342.679,
+          "reads": 2664,
+          "metadata": 14,
+          "readBytes": 27635845,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "insert": {
+          "median": 0.221,
+          "p95": 0.524,
+          "reads": 2,
+          "metadata": 1,
+          "readBytes": 527,
+          "writtenBytes": 465,
+          "exportBytes": 0
+        },
+        "afterInsert": {
+          "median": 138.466,
+          "p95": 169.238,
+          "reads": 2,
+          "metadata": 2677,
+          "readBytes": 10230527,
+          "writtenBytes": 0,
+          "exportBytes": 10230266
+        },
+        "edit": {
+          "median": 35.904,
+          "p95": 41.355,
+          "reads": 1,
+          "metadata": 2678,
+          "readBytes": 465,
+          "writtenBytes": 465,
+          "exportBytes": 0
+        },
+        "afterEdit": {
+          "median": 104.061,
+          "p95": 130.834,
+          "reads": 2,
+          "metadata": 2663,
+          "readBytes": 10230731,
+          "writtenBytes": 0,
+          "exportBytes": 10230266
+        },
+        "delete": {
+          "median": 29.58,
+          "p95": 43.798,
+          "reads": 2,
+          "metadata": 2678,
+          "readBytes": 930,
+          "writtenBytes": 169,
+          "exportBytes": 0
+        },
+        "afterDelete": {
+          "median": 95.587,
+          "p95": 117.239,
+          "reads": 2,
+          "metadata": 2663,
+          "readBytes": 10230435,
+          "writtenBytes": 0,
+          "exportBytes": 10230062
+        },
+        "firstReport": {
+          "median": 19.332,
+          "p95": 19.332,
+          "reads": 0,
+          "metadata": 0,
+          "readBytes": 0,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "firstSwitch": {
+          "median": 18.954,
+          "p95": 18.954,
+          "reads": 0,
+          "metadata": 0,
+          "readBytes": 0,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "analytics": {
+          "median": 19.098,
+          "p95": 22.003,
+          "reads": 0,
+          "metadata": 0,
+          "readBytes": 0,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "exportCpu": {
+          "median": 97.405,
+          "p95": 102.843,
+          "reads": 0,
+          "metadata": 0,
+          "readBytes": 0,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        }
+      },
+      "memory": {
+        "startHeap": 57996928,
+        "retainedHeap": 78861488,
+        "peakRssKiB": 596172,
+        "gcEvents": 95,
+        "gcMs": 380.309
+      }
+    },
+    {
+      "count": 100000,
+      "storage": {
+        "workoutBytes": 34776913,
+        "workoutFiles": 5128,
+        "journalBytes": 34811415,
+        "withExport": 55267240
+      },
+      "samples": {
+        "ingest": {
+          "median": 394.267,
+          "p95": 425.322,
+          "reads": 5224,
+          "metadata": 5248,
+          "readBytes": 34811415,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "reload": {
+          "median": 37.645,
+          "p95": 45.399,
+          "reads": 0,
+          "metadata": 5248,
+          "readBytes": 0,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "readProgress": {
+          "median": 55.358,
+          "p95": 56.579,
+          "reads": 0,
+          "metadata": 5248,
+          "readBytes": 0,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "externalEdit": {
+          "median": 32.324,
+          "p95": 32.324,
+          "reads": 1,
+          "metadata": 5248,
+          "readBytes": 364,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "refreshExport": {
+          "median": 503.448,
+          "p95": 545.293,
+          "reads": 5226,
+          "metadata": 25,
+          "readBytes": 55267409,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "insert": {
+          "median": 0.223,
+          "p95": 0.293,
+          "reads": 2,
+          "metadata": 1,
+          "readBytes": 527,
+          "writtenBytes": 465,
+          "exportBytes": 0
+        },
+        "afterInsert": {
+          "median": 238.177,
+          "p95": 263.416,
+          "reads": 2,
+          "metadata": 5250,
+          "readBytes": 20456290,
+          "writtenBytes": 0,
+          "exportBytes": 20456029
+        },
+        "edit": {
+          "median": 59.691,
+          "p95": 79.01,
+          "reads": 1,
+          "metadata": 5251,
+          "readBytes": 465,
+          "writtenBytes": 465,
+          "exportBytes": 0
+        },
+        "afterEdit": {
+          "median": 188.053,
+          "p95": 219.522,
+          "reads": 2,
+          "metadata": 5225,
+          "readBytes": 20456494,
+          "writtenBytes": 0,
+          "exportBytes": 20456029
+        },
+        "delete": {
+          "median": 70.789,
+          "p95": 80.123,
+          "reads": 2,
+          "metadata": 5251,
+          "readBytes": 930,
+          "writtenBytes": 169,
+          "exportBytes": 0
+        },
+        "afterDelete": {
+          "median": 188.577,
+          "p95": 224.218,
+          "reads": 2,
+          "metadata": 5225,
+          "readBytes": 20456198,
+          "writtenBytes": 0,
+          "exportBytes": 20455825
+        },
+        "firstReport": {
+          "median": 35.14,
+          "p95": 35.14,
+          "reads": 0,
+          "metadata": 0,
+          "readBytes": 0,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "firstSwitch": {
+          "median": 39.538,
+          "p95": 39.538,
+          "reads": 0,
+          "metadata": 0,
+          "readBytes": 0,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "analytics": {
+          "median": 31.721,
+          "p95": 38.661,
+          "reads": 0,
+          "metadata": 0,
+          "readBytes": 0,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "exportCpu": {
+          "median": 181.351,
+          "p95": 212.76,
+          "reads": 0,
+          "metadata": 0,
+          "readBytes": 0,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        }
+      },
+      "memory": {
+        "startHeap": 106902832,
+        "retainedHeap": 142565136,
+        "peakRssKiB": 820424,
+        "gcEvents": 186,
+        "gcMs": 785.853
+      }
+    }
+  ]
+}

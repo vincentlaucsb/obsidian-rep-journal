@@ -1,5 +1,7 @@
 # Import workouts from JSON
 
+Import input stays JSON. Catalog and preview commands are read-only. Applying an import or Garmin elevation backfill [automatically upgrades existing workout storage](DATA.md#switch-to-monthly-csv) and checks the plan against the converted data before writing. Back up your vault first and close other writers during conversion. Workouts are grouped by local month in `Workouts/YYYY-MM.csv`. The `path` in a result is a stable logical session key. Supply distinct set IDs across workouts or let the importer create them. Resolve any duplicate IDs in legacy files before migration.
+
 Use the command-line importer with Node 22.18 or later. FitNotes and other workout exports can be converted into the same JSON format. The conversion can run in an LLM of your choice, and Rep Journal validates the result locally.
 
 ## Garmin Connect

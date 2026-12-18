@@ -1,0 +1,64 @@
+{
+  "suite": "analytics",
+  "repetitions": 7,
+  "dominant": true,
+  "node": "v25.9.0",
+  "platform": "win32",
+  "cpu": "12th Gen Intel(R) Core(TM) i5-12400",
+  "results": [
+    {
+      "count": 100000,
+      "storage": {
+        "workoutBytes": 33797501,
+        "workoutFiles": 5105,
+        "journalBytes": 33832003,
+        "withExport": 54412301
+      },
+      "samples": {
+        "firstReport": {
+          "median": 92.168,
+          "p95": 92.168,
+          "reads": 0,
+          "metadata": 0,
+          "readBytes": 0,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "firstSwitch": {
+          "median": 15.534,
+          "p95": 15.534,
+          "reads": 0,
+          "metadata": 0,
+          "readBytes": 0,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "analytics": {
+          "median": 62.34,
+          "p95": 75.626,
+          "reads": 0,
+          "metadata": 0,
+          "readBytes": 0,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        },
+        "exportCpu": {
+          "median": 141.117,
+          "p95": 155.419,
+          "reads": 0,
+          "metadata": 0,
+          "readBytes": 0,
+          "writtenBytes": 0,
+          "exportBytes": 0
+        }
+      },
+      "memory": {
+        "startHeap": 103898352,
+        "retainedHeap": 83509584,
+        "peakRssKiB": 640304,
+        "gcEvents": 33,
+        "gcMs": 111.02
+      }
+    }
+  ]
+}

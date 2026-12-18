@@ -3,8 +3,9 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { startStandalone } from '../../scripts/standalone-server.ts';
 import { journalSettingsFile } from '../../src/journal-paths.ts';
-import { localDate, parseWorkout } from '../../src/model.ts';
+import { localDate } from '../../src/model.ts';
 import { exerciseName, test } from './obsidian.ts';
+import { readSession } from './workout-files.ts';
 
 for (const host of ['Obsidian', 'standalone'] as const) {
   test(`${host} includes typing time in the rest timer only after a successful log`, async ({ obsidian: { page, vault } }) => {
@@ -46,8 +47,7 @@ for (const host of ['Obsidian', 'standalone'] as const) {
       await expect(timer).toHaveText('Last set logged 0:12 ago');
       await back.click();
       await expect(timer).toHaveText('Last set logged 0:12 ago');
-      const path = join(vault, 'Rep Journal', 'Workouts', day.slice(0, 4), day + '-day.json');
-      const saved = parseWorkout(await readFile(path, 'utf8'));
+      const saved = await readSession(vault, day);
       expect(saved.sets.map(set => set.loggedAt)).toEqual([10, 376].map(s => new Date(start + s * 1000).toISOString()));
       if (server) {
         await journal.getByRole('button', { name: 'Menu', exact: true }).click();
