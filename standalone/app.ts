@@ -19,7 +19,7 @@ import { lucideIcon } from './icons.js';
 import { plannedExercise, PlanUses, type PlanUse } from './plan-uses.ts';
 import { renderSplitBuilder, renderSplitCard, renderSplitMenu, type SplitBuilder } from './split-screen.ts';
 import { mountStrengthChart } from './strength-chart.js';
-import { weeklyCardioReport, type WeeklyCardioReport } from '../src/weekly-cardio.ts';
+import { currentWeekReport, weeklyCardioReport, type WeeklyCardioReport } from '../src/weekly-cardio.ts';
 import { createWeeklySummary, type DrawWeeklyCardio } from './weekly-cardio.ts';
 import { mountWeeklyVolumeChart, type WeeklyVolumeMetric } from './weekly-volume-chart.ts';
 import { convertDistance, convertWeight, displayUnits, entryUnits, isMeasurementSystem, journalWeightUnit, type MeasurementSystem, type MeasurementUnits } from '../src/units.ts';
@@ -68,6 +68,7 @@ export interface MountedJournal {
   openExport(): Promise<void>;
   openPlan(file: PlanNote, start?: boolean): Promise<void>;
   reload(force?: boolean): Promise<void>;
+  usesManualPlan(path: string): boolean;
   refreshVaultNotes(): Promise<void>;
   refreshWorkoutFiles(paths: string[] | null): Promise<void>;
   setMeasurementSystem(system: MeasurementSystem): void;
@@ -158,6 +159,7 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
   let disposeExportScreen: (() => void) | undefined;
   let toastTimer: number | undefined;
   let personalRecordSetIds: Record<string, string[]> = {};
+  const visibleSets = new Map<HTMLElement, DaySet>();
   let restoredPlanUses: Promise<PlanUses> | undefined;
   let planUses: PlanUses;
   let splits: SplitSnapshot = { notes: [], state: null };
@@ -338,6 +340,7 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
   }
 
   function disposeScreen() {
+    visibleSets.clear();
     disposeWeeklySummary?.();
     disposeWeeklySummary = undefined;
     hostWindow.clearTimeout(restTick);
@@ -570,8 +573,7 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
           className: 'exercise-card-action', label: logLabel, title: logUnavailable ?? logLabel, disabled: Boolean(logUnavailable),
         }));
       const rows = sets.map(({ workout, set }, index) => el('li', { class: 'set-row' },
-        el('span', { class: 'set-measurements' }, ...setValues(set, exercise).map((value) => el('span', {}, value)),
-          personalRecordSetIds[workout.id]?.includes(set.id) ? recordBadge(set.reps) : undefined),
+        logMeasurements({ workout, set }, ...setValues(set, exercise).map((value) => el('span', {}, value))),
         loadingHistory ? undefined : button('Edit set', () => {
           state.setEditor = { session: workout, set, name, setNumber: index + 1 };
           view('edit-set');
@@ -593,7 +595,7 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
       else if (!withNotes.length) panel.append(renderWorkoutNotes(dayWorkouts[0], day));
     }
     if (plans.length === 1) panel.append(renderBanner(plans[0]));
-    if (isToday && !loadingHistory && !historyError) panel.append(weeklySummary.snapshot(weeklyCardioReport(journalData(), today),
+    if (isToday && !loadingHistory && !historyError) panel.append(weeklySummary.snapshot(currentWeekReport(journalData(), today, date => days.on(date)),
       button('Weekly summary', () => navigate(() => openWeekly()), { className: 'text-button' })));
     return panel;
   }
@@ -620,6 +622,23 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
     const label = `${reps}-rep PR`;
     return el('span', { class: 'record-badge', role: 'img', 'aria-label': label, title: label },
       lucideIcon(document, 'trophy'), label);
+  }
+
+  function logMeasurements(row: DaySet, ...values: Node[]) {
+    const host = el('span', { class: 'set-measurements' }, ...values);
+    visibleSets.set(host, row);
+    updateRecordBadge(host, row);
+    return host;
+  }
+
+  function updateRecordBadge(host: HTMLElement, { workout, set }: DaySet) {
+    const earned = personalRecordSetIds[workout.id]?.includes(set.id);
+    const badge = host.querySelector('.record-badge');
+    if (!earned) badge?.remove();
+    else if (!badge) {
+      const earnedBadge = recordBadge(set.reps);
+      if (earnedBadge) host.append(earnedBadge);
+    }
   }
 
   function celebrateRecord(set: WorkoutSet) {
@@ -1624,10 +1643,10 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
     if (adapter.openExerciseNote) actions.append(button('Open exercise note', () => adapter.openExerciseNote?.(exercise), { className: 'text-button' }));
     if (dateLabel) page.append(dateLabel);
     page.append(el('header', { class: 'entry-header' }, heading, actions.childElementCount ? actions : undefined));
-    const currentSets = setsOnDay(days.on(entry.date), exercise.id).map(({ set }) => set);
+    const currentSets = setsOnDay(days.on(entry.date), exercise.id);
     const previous = days.previous(entry.date, exercise.id);
-    const last = previous ? setsOnDay(days.on(previous), exercise.id).map(({ set }) => set) : [];
-    const latest = currentSets.at(-1) ?? last.at(-1);
+    const last = previous ? setsOnDay(days.on(previous), exercise.id) : [];
+    const latest = (currentSets.at(-1) ?? last.at(-1))?.set;
     const units = entryUnits(journalData().unit, journalData().measurementSystem, exercise);
     const fields = setFields(exercise.measurements, { weight: latest?.load && latest.load.mode !== 'bodyweight' && latest.load.unit === units.weightUnit ? latest.load.value : undefined },
       { ...units, weight: { mode: exercise.loadMode, unit: units.weightUnit } }, true);
@@ -1645,7 +1664,8 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
     const instructions = entry.planUse ? entryNotes(entry.planUse) : undefined;
     if (instructions) form.append(instructions);
     const references = el('div');
-    function showReferences(current: WorkoutSet[], lastDate: string | undefined, earlier: WorkoutSet[]) {
+    function showReferences(current: DaySet[], lastDate: string | undefined, earlier: DaySet[]) {
+      visibleSets.clear();
       references.replaceChildren();
       if (current.length) references.append(el('section', { class: 'session-reference plan-section' },
         el('h2', {}, entry.date === journalData().today ? 'Today’s sets' : 'Sets on this day'), renderReferenceSets(current, exercise!)));
@@ -1655,8 +1675,8 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
     form.append(references);
     updateEntryAfterLoad = () => {
       const lastDate = days.previous(entry.date, exercise.id);
-      showReferences(setsOnDay(days.on(entry.date), exercise.id).map(({ set }) => set), lastDate,
-        lastDate ? setsOnDay(days.on(lastDate), exercise.id).map(({ set }) => set) : []);
+      showReferences(setsOnDay(days.on(entry.date), exercise.id), lastDate,
+        lastDate ? setsOnDay(days.on(lastDate), exercise.id) : []);
     };
     form.addEventListener('submit', (event) => {
       event.preventDefault();
@@ -1668,12 +1688,13 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
     return page;
   }
 
-  function renderReferenceSets(sets: WorkoutSet[], exercise: ExerciseNote) {
-    return el('ol', {}, ...sets.map((set) => el('li', {}, setValues(set, exercise).join(' · '))));
+  function renderReferenceSets(sets: DaySet[], exercise: ExerciseNote) {
+    return el('ol', {}, ...sets.map(row => el('li', {},
+      logMeasurements(row, el('span', {}, setValues(row.set, exercise).join(' · '))))));
   }
 
-  function renderPreviousDay(date: string, sets: WorkoutSet[], exercise: ExerciseNote, units: Required<MeasurementUnits>, form: HTMLFormElement, markEntry: () => void) {
-    const { load, reps, durationSeconds, distance, elevationGain } = required(sets.at(-1));
+  function renderPreviousDay(date: string, sets: DaySet[], exercise: ExerciseNote, units: Required<MeasurementUnits>, form: HTMLFormElement, markEntry: () => void) {
+    const { load, reps, durationSeconds, distance, elevationGain } = required(sets.at(-1)).set;
     const values = {
       weight: load && load.mode !== 'bodyweight'
         ? convertWeight(load.value, load.unit, units.weightUnit) : undefined,
@@ -1697,6 +1718,7 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
     const { date, selectedDate, exerciseId, setId, planUse } = entry;
     if (!exerciseId) return;
     const associateNotes = !days.on(date).length;
+    const navigation = navigationVersion;
     const firstAttempt = !entry.attempted;
     entry.attempted = true;
     return saveChange(submit, error, () => adapter.saveSet({ date, selectedDate, workoutId: null, dayLog: true, exerciseId, setId, loggedAt: entry.loggedAt, values, units }, units.weightUnit, firstAttempt), (saved) => {
@@ -1704,16 +1726,16 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
       if (associateNotes) noteDrafts.associate(date, saved.workout.id);
       const savedSet = saved.workout.sets.find(({ id }) => id === setId);
       if (planUse && savedSet && (!planUse.splitAttempt || planUse.splitAttempt === activeSplitUse()?.splitAttempt)) planUses.log(planUse, savedSet);
-      if (saved.personalRecord && savedSet) celebrateRecord(savedSet);
       if (saved.checkedRecords) {
         const current = workoutRevision;
         void saved.checkedRecords.then((records) => {
           if (!mounted || workoutRevision !== current) return;
           personalRecordSetIds = records;
-          if (savedSet && records[saved.workout.id]?.includes(setId)) celebrateRecord(savedSet);
-          if (state.screen === 'log' && !preserveForm()) render();
+          // Only patch visible rows. The next set or workout note may already be in progress.
+          for (const [host, row] of visibleSets) updateRecordBadge(host, row);
+          if (navigation === navigationVersion && savedSet && records[saved.workout.id]?.includes(setId)) celebrateRecord(savedSet);
         }).catch(() => undefined); // The automatic export reports any unreadable records.
-      }
+      } else if (navigation === navigationVersion && saved.personalRecord && savedSet) celebrateRecord(savedSet);
       if (state.screen !== 'entry' || state.entry !== entry || !submit.isConnected) return;
       const splitUse = planUse?.splitAttempt ? activeSplitUse() : undefined;
       const nextPlanUse = planUse?.splitAttempt
@@ -1977,6 +1999,7 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
       if (state.journal) await openPlan(file, start);
     },
     reload,
+    usesManualPlan: path => Boolean(state.journal && planUses?.usesManualPlan(workoutDate(), path)),
     refreshWorkoutFiles,
     async refreshVaultNotes() {
       await ready;

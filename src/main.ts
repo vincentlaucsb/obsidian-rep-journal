@@ -236,10 +236,12 @@ export default class RepJournalPlugin extends Plugin {
         for (const view of this.journalViews()) void view.refreshVaultNotes();
       }, 100);
     };
+    const affectsPlan = (path: string, root: string) => !!datedPlanDate(path, root) ||
+      (/\.md$/i.test(path) && this.journalViews().some(view => view.usesManualPlan(path)));
     const affects = (file: TAbstractFile, path = file.path): boolean => {
       const root = this.repository?.root;
       return !!root && (affectsExerciseNotes(file, root, path) ||
-        (file instanceof TFolder ? affectsDatedPlanFolder(path, root) : !!datedPlanDate(path, root)));
+        (file instanceof TFolder ? affectsDatedPlanFolder(path, root) : affectsPlan(path, root)));
     };
     const onChange = (file: TAbstractFile): void => {
       this.adapter?.recordChanged(file.path);
@@ -260,8 +262,12 @@ export default class RepJournalPlugin extends Plugin {
     // Raw adapter notifications also cover files absent from Obsidian's file index.
     const events: Events = vault;
     this.registerEvent(events.on('raw', (path: unknown) => {
-      if (path === journalSettingsFile) refresh();
-      if (typeof path === 'string') this.adapter?.recordChanged(path);
+      if (typeof path !== 'string') return;
+      this.adapter?.recordChanged(path);
+      // A same-size replacement can preserve mtime and suppress the modify event.
+      const root = this.repository?.root;
+      if (path === journalSettingsFile || (root && (path.startsWith(root + '/Exercises/') && path.endsWith('.md') ||
+          affectsPlan(path, root)))) refresh();
       onWorkoutPath(path);
     }));
     const onFileChange = (file: TAbstractFile): void => {

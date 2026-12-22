@@ -72,6 +72,10 @@ export class PlanUses {
     try { this.storage().removeItem(this.legacyKey); } catch { /* Storage can be unavailable. */ }
   }
 
+  usesManualPlan(date: string, path: string): boolean {
+    return this.latest({ date, path })?.status === 'manual';
+  }
+
   async refreshManual(date: string, datedPlans: readonly DatedPlanNote[], readPlan: ReadPlan): Promise<boolean> {
     const records = this.recordsFor(date);
     const changed = await Promise.all([...records].map(async ([key, record]) => {

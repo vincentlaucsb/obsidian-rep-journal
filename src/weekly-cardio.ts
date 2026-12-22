@@ -81,6 +81,19 @@ export function weeklyCardio(
 
 export type WeeklyCardioReport = WeeklyCardioSummary & { vaultIssues: number };
 
+// Today's card has no week picker. Only visit the seven indexed days it summarizes.
+export function currentWeekReport(
+  ledger: Pick<LedgerData, 'exercises' | 'issues'>, today: string, onDay: (date: string) => readonly Workout[],
+): WeeklyCardioReport {
+  const day = new Date(monday(today));
+  const workouts: Workout[] = [];
+  for (let i = 0; i < 7; i++) {
+    workouts.push(...onDay(day.toISOString().slice(0, 10)));
+    day.setUTCDate(day.getUTCDate() + 1);
+  }
+  return { ...weeklyCardio(workouts, today, undefined, ledger.exercises), vaultIssues: ledger.issues.length };
+}
+
 export function weeklyCardioReport(ledger: LedgerData, today: string, week?: string): WeeklyCardioReport {
   return {
     ...weeklyCardio(ledger.workouts.map(({ workout }) => workout), today, week, ledger.exercises),
