@@ -96,7 +96,9 @@ async function checkDailyLogging({ page, vault }: { page: Page; vault: string },
   await expect.poll(csv).toContain('85,"lb"');
   await expect(journal.getByRole('heading', { name: 'Previous workout day', exact: true })).toBeVisible();
   await expect(reps).toHaveValue('7');
-  await expect(reference.getByRole('listitem')).toHaveText(values.map(value => `${value} lb · 5 reps`));
+  await expect(reference.getByRole('listitem')).toContainText(values.map(value => `${value} lb · 5 reps`));
+  await expect(reference.getByRole('img', { name: '5-rep PR' })).toHaveCount(10);
+  await expect(reps).toBeFocused();
   expect(await csv()).toBe(toCsv((await readImportVault(vault)).data));
 
   // Make a target edit invisible to a size/mtime cache while the next set is being drafted.

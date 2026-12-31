@@ -20,6 +20,8 @@ Use the arrows to step between workout days or open **Calendar** to choose a dat
 
 The exercise picker supports names, aliases, and grouped tags. Picking a starter exercise adds its Markdown note to the vault. You can also create a custom exercise from the picker. After saving a set, the form stays open for the next one. **Use last set** fills the compatible fields from the previous day you logged that exercise.
 
+Beat your best weight for the same exercise and rep count to earn a personal record (PR). A toast announces the new record, and a trophy stays beside the set in the log, the set entry form and Progress. The first weight establishes a baseline. Warm-ups, ties and assisted sets don’t count. Added weight has its own records.
+
 Choose **Follow a plan** beside **Log set** on an empty day, or open **Menu → Plans** at any time. Once a plan is active, choose **Start** beside the next exercise in the plan or in the workout log to open its set form. In a superset, saving a set opens the next exercise's form. The regular **Log set** picker suggests the next exercise first, followed by the other exercises in the plan.
 
 Save a plan under your journal folder as `Plans/YYYY/YYYY-MM-DD.md` or `Plans/YYYY/YYYY-MM-DD - Title.md` to show it automatically on that date in the workout log, including dates you open from Calendar. Plans elsewhere are available through **Follow a plan** or **Menu → Plans**.

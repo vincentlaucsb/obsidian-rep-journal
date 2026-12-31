@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { type SetCardio, type Workout, type WorkoutSet } from '../src/model.ts';
 import { starterExercises } from '../src/catalog.ts';
-import { weeklyCardio } from '../src/weekly-cardio.ts';
+import { currentWeekReport, weeklyCardio, weeklyCardioReport } from '../src/weekly-cardio.ts';
 
 function workout(date: string, ...sets: Partial<WorkoutSet>[]): Workout {
   return {
@@ -22,6 +22,20 @@ void test('weekly cardio sums source precision, counts distinct sessions and kee
     sets: 4, cardioSessions: 2, zoneSessions: 1, zoneSeconds: [0, 90.75, null, 5, null], moderateMinutes: 8,
     vigorousMinutes: 2, intensityMinutes: 12, intensitySessions: 1,
   });
+});
+
+void test('Today looks up only Monday through Sunday, including across a year boundary', () => {
+  const today = '2027-01-01';
+  const workouts = ['2026-12-27', '2026-12-28', today, today, '2027-01-03', '2027-01-04']
+    .map(date => ({ path: date, workout: workout(date, { cardio: { moderateMinutes: 2, vigorousMinutes: 1 } }) }));
+  const ledger = { exercises: [], issues: ['partial'], workouts };
+  const dates: string[] = [];
+  const card = currentWeekReport(ledger, today, date => {
+    dates.push(date);
+    return workouts.filter(file => file.workout.date === date).map(file => file.workout);
+  });
+  assert.deepEqual(dates, ['2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', today, '2027-01-02', '2027-01-03']);
+  assert.deepEqual(card, { ...weeklyCardioReport(ledger, today), weeks: ['2026-12-28'] });
 });
 
 void test('unknown intensity components stay unscored and an explicitly recorded zero survives', () => {

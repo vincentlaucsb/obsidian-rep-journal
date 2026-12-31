@@ -175,7 +175,7 @@ test('shows the matching daily sets and celebrates exact-rep improvements in Obs
     await journal.getByLabel('Weight (lb)', { exact: true }).fill(weight);
     await journal.getByLabel('Reps', { exact: true }).fill(reps);
     await journal.getByRole('button', { name: 'Log set', exact: true }).click();
-    await expect(journal.locator('.session-reference').first().getByRole('listitem').last()).toHaveText(`${weight} lb · ${reps} reps`);
+    await expect(journal.locator('.session-reference').first().getByRole('listitem').last()).toContainText(`${weight} lb · ${reps} reps`);
     await expect(journal.getByLabel('Reps', { exact: true })).toBeFocused();
     await expect(journal.getByLabel('Reps', { exact: true })).toHaveValue('');
   };
@@ -244,8 +244,10 @@ test('shows the matching daily sets and celebrates exact-rep improvements in Obs
   await logAnother.click();
   await save('30', '15');
   await expect(toast).toHaveText(`New 15-rep PR! · ${exerciseName} · 30 lb`);
-  await back.click();
   const badge = journal.getByRole('img', { name: '15-rep PR', exact: true });
+  await expect(badge).toHaveCount(1);
+  await expect(journal.locator('.session-reference').first().getByRole('listitem').last()).toContainText('15-rep PR');
+  await back.click();
   await expect(badge).toBeVisible();
   await expect(badge).toHaveText('15-rep PR');
   await journal.getByRole('button', { name: `View progress for ${exerciseName}` }).click();
@@ -268,8 +270,20 @@ test('opens Progress at the latest set owner for the selected day', async ({ obs
 
   await page.getByLabel('Open workout log', { exact: true }).click();
   const journal = page.locator('.rep-journal-modern');
-  await journal.getByRole('button', { name: 'Previous workout day', exact: true }).click();
   const labels = ['1-rep PR', '8-rep PR', '15-rep PR'];
+  await journal.getByRole('button', { name: `Log another set for ${exerciseName}` }).click();
+  await expect(journal.locator('.session-reference').first().locator('.record-badge')).toHaveText(labels);
+  const previous = journal.locator('.last-session');
+  await expect(previous.locator('.record-badge')).toHaveText(labels);
+  await expect(previous.locator('li').filter({ has: page.locator('.record-badge') })).toHaveCount(3);
+  await expect(previous.locator('li').nth(3)).toContainText('100 lb');
+  await expect(previous.locator('li').nth(3)).toContainText('1-rep PR');
+  await previous.getByRole('button', { name: 'Use last set' }).click();
+  await expect(journal.getByLabel('Weight (lb)', { exact: true })).toHaveValue('50');
+  await expect(journal.getByLabel('Reps', { exact: true })).toHaveValue('15');
+  await expect(journal.locator('.record-toast')).toBeEmpty();
+  await journal.getByRole('button', { name: '← Workout log' }).click();
+  await journal.getByRole('button', { name: 'Previous workout day', exact: true }).click();
   const badges = journal.locator('.record-badge');
   await expect(badges).toHaveText(labels);
   for (const name of labels) await expect(journal.getByRole('img', { name, exact: true })).toBeVisible();

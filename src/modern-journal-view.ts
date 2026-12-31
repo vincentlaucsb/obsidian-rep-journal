@@ -20,9 +20,8 @@ export class ModernJournalView extends ItemView {
   async onOpen(): Promise<void> {
     this.containerEl.addClass('rep-journal-modern-view');
     this.contentEl.addClass('rep-journal-modern-content');
-    this.registerEvent(this.app.workspace.on('active-leaf-change', (leaf) => {
-      if (leaf === this.leaf) void this.reload();
-    }));
+    // Vault and raw file events keep the mounted journal current, even in a
+    // background tab. Refocusing it should not reread every workout month.
     await this.setAdapter(this.adapter);
   }
 
@@ -84,8 +83,8 @@ export class ModernJournalView extends ItemView {
     else await this.journal?.showToday();
   }
 
-  async reload(force = false): Promise<void> {
-    await this.journal?.reload(force);
+  usesManualPlan(path: string): boolean {
+    return this.journal?.usesManualPlan(path) ?? false;
   }
 
   async refreshVaultNotes(): Promise<void> {
@@ -100,7 +99,7 @@ export class ModernJournalView extends ItemView {
   setRestTimerEnabled(enabled: boolean): void { this.journal?.setRestTimerEnabled(enabled); }
 
   async refresh(): Promise<void> {
-    await this.reload(true);
+    await this.journal?.reload(true);
     await this.refreshAutomaticCsv();
   }
 

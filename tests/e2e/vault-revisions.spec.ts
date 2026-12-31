@@ -45,6 +45,51 @@ test('rediscovers and opens a plan edited with its previous timestamp', async ({
   await expect(journal.getByText('7 slow reps', { exact: true })).toBeVisible();
 });
 
+test('manual plans and timestamp-preserving exercise edits refresh without reopening the journal', async ({ obsidian: { page, vault } }) => {
+  const planPath = 'Training.md';
+  const exercisePath = `Rep Journal/Exercises/${exerciseName}.md`;
+  const plan = `# Upper body\n\n## Main\n\n### ${exerciseName}\n\n5 reps\n`;
+  const mtime = Date.UTC(2024, 0, 1);
+  await page.evaluate(async ({ planPath, plan, exercisePath, mtime }) => {
+    const { vault } = window.app;
+    await vault.create(planPath, plan);
+    const note = vault.getFileByPath(exercisePath)!;
+    await vault.modify(note, await vault.read(note), { mtime });
+    await vault.cachedRead(note);
+  }, { planPath, plan, exercisePath, mtime });
+  await page.getByLabel('Open workout log', { exact: true }).click();
+  const journal = page.locator('.rep-journal-modern');
+  await journal.getByRole('button', { name: 'Follow a plan' }).click();
+  await journal.getByRole('button', { name: /Training\.md/ }).click();
+  await journal.getByRole('button', { name: 'Start plan', exact: true }).click();
+  const banner = journal.locator('.plan-banner');
+  await expect(banner).toContainText('Upper body');
+  await page.evaluate(async ({ planPath, plan }) => {
+    const { vault, workspace } = window.app;
+    const journal = workspace.getLeavesOfType('rep-journal-today')[0];
+    const other = workspace.getLeaf('tab');
+    workspace.setActiveLeaf(other);
+    await vault.modify(vault.getFileByPath(planPath)!, plan.replace('Upper body', 'Revised training'));
+    workspace.setActiveLeaf(journal);
+    other.detach();
+  }, { planPath, plan });
+  await expect(banner).toContainText('Revised training');
+  await page.evaluate(async path => {
+    const { vault, fileManager } = window.app;
+    await fileManager.trashFile(vault.getFileByPath(path)!);
+  }, planPath);
+  await expect(banner).toHaveCount(0);
+
+  await journal.getByRole('button', { name: 'Exercises', exact: true }).click();
+  await expect(journal.getByRole('button', { name: exerciseName, exact: true })).toBeVisible();
+  const target = join(vault, exercisePath);
+  const text = await readFile(target, 'utf8');
+  const renamed = exerciseName.replace('Bench', 'Floor');
+  await writeFile(target, text.replace(exerciseName, renamed));
+  await utimes(target, mtime / 1000, mtime / 1000);
+  await expect(journal.getByRole('button', { name: renamed, exact: true })).toBeVisible();
+});
+
 test('automatic CSV includes timestamp-preserved external edits made during a workout save', async ({ obsidian: { page, vault } }) => {
   const folder = 'Rep Journal/Workouts';
   const exercisePath = `Rep Journal/Exercises/${exerciseName}.md`;
