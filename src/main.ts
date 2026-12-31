@@ -1,4 +1,4 @@
-import { FileSystemAdapter, MarkdownView, Notice, Platform, Plugin, PluginSettingTab, requireApiVersion, Setting, TFolder, type Events, type SettingDefinitionItem, type TAbstractFile, type TFile, type WorkspaceLeaf } from 'obsidian';
+import { FileSystemAdapter, MarkdownView, Notice, Platform, Plugin, PluginSettingTab, requireApiVersion, setIcon, Setting, TFolder, type Events, type SettingDefinitionItem, type TAbstractFile, type TFile, type WorkspaceLeaf } from 'obsidian';
 import { isWorkoutFilePath, journalFolder, journalSettingsFile, normalizeJournalFolder, parseJournalSettings, readJournalFolder, readMeasurementSystem, readRestTimerEnabled } from './journal-paths.ts';
 import { automaticCsvLockTarget, updateDesktopJournalFile, withDesktopAutomaticCsvLock, writeDesktopJournalSettings } from './desktop-journal-settings.ts';
 import { errorMessage, isRecord, isUnit, makeId, type ExerciseNote, type WeightUnit } from './model.ts';
@@ -37,6 +37,10 @@ export default class RepJournalPlugin extends Plugin {
     return this.sharedMeasurementSystem ?? defaultMeasurementSystem(this.weightUnit);
   }
 
+  get showWorkoutOnNewTab(): boolean {
+    return this.preferences.showWorkoutOnNewTab !== false;
+  }
+
   private get weightUnit(): WeightUnit {
     const unit = this.preferences.weightUnit;
     return isUnit(unit) ? unit : 'lb';
@@ -64,6 +68,9 @@ export default class RepJournalPlugin extends Plugin {
     this.watchJournalNotes();
     this.addSettingTab(new RepJournalSettings(this));
     this.addRibbonIcon('dumbbell', 'Open workout log', () => { void this.openModern(); });
+    this.app.workspace.onLayoutReady(() => this.syncWorkoutButtons());
+    this.registerEvent(this.app.workspace.on('layout-change', () => this.syncWorkoutButtons()));
+    this.register(() => this.syncWorkoutButtons(false));
     this.addCommand({ id: 'open-workout-log', name: 'Open workout log', callback: () => { void this.openModern(); } });
     this.addCommand({
       id: 'refresh-workout-log', name: 'Refresh workout log', callback: () => {
@@ -86,6 +93,34 @@ export default class RepJournalPlugin extends Plugin {
       if (this.repository) void this.tidyExerciseNotes(this.repository);
       else new Notice('Set a valid journal folder in the plugin settings.');
     } });
+  }
+
+  async updateShowWorkoutOnNewTab(enabled: boolean): Promise<void> {
+    const preferences = { ...this.preferences, showWorkoutOnNewTab: enabled };
+    await this.saveData(preferences);
+    this.preferences = preferences;
+    this.syncWorkoutButtons();
+  }
+
+  private syncWorkoutButtons(enabled = this.showWorkoutOnNewTab): void {
+    for (const leaf of this.app.workspace.getLeavesOfType('empty')) {
+      // Obsidian renders the action list inside its empty view. Other layouts may omit it.
+      const list = leaf.view.containerEl.querySelector<HTMLElement>('.empty-state-action-list');
+      if (!list) continue;
+      const existing = list.querySelector('.rep-journal-workout-action');
+      if (!enabled) {
+        existing?.remove();
+        continue;
+      }
+      if (existing) continue;
+      const button = list.createEl('button', {
+        cls: 'text-icon-button tappable mod-pill empty-state-action rep-journal-workout-action',
+        type: 'button',
+      });
+      setIcon(button.createSpan({ cls: 'text-button-icon' }), 'dumbbell');
+      button.createSpan({ cls: 'text-button-label', text: 'Workout' });
+      button.addEventListener('click', () => { void this.openModern('today', leaf); });
+    }
   }
 
   private registerProgressCli(): void {
@@ -322,8 +357,8 @@ export default class RepJournalPlugin extends Plugin {
     for (const view of this.journalViews()) view.setMeasurementSystem(system);
   }
 
-  private openModern(screen: JournalScreen = 'today'): Promise<void> {
-    return this.openView((view) => { void view.showScreen(screen); });
+  private openModern(screen: JournalScreen = 'today', emptyLeaf?: WorkspaceLeaf): Promise<void> {
+    return this.openView((view) => { void view.showScreen(screen); }, emptyLeaf);
   }
 
   private startPlan(file: TFile): Promise<void> {
@@ -340,14 +375,14 @@ export default class RepJournalPlugin extends Plugin {
     }
   }
 
-  private async openView(open: (view: ModernJournalView) => void | Promise<void>): Promise<void> {
+  private async openView(open: (view: ModernJournalView) => void | Promise<void>, emptyLeaf?: WorkspaceLeaf): Promise<void> {
     if (this.opening) return;
     this.opening = true;
     try {
       const workspace = this.app.workspace;
       let leaf = workspace.getLeavesOfType(MODERN_JOURNAL_VIEW)[0] ?? workspace.getLeavesOfType(legacyView)[0];
       if (!leaf) {
-        leaf = workspace.getLeaf('tab');
+        leaf = emptyLeaf ?? workspace.getLeaf('tab');
         await leaf.setViewState({ type: MODERN_JOURNAL_VIEW, active: true });
       }
       await workspace.revealLeaf(leaf);
@@ -363,6 +398,7 @@ export default class RepJournalPlugin extends Plugin {
 
 const measurementSetting = { name: 'Measurement system', desc: 'Sets default units for new sets, workout history, and estimated 1RM.' };
 const restTimerSetting = { name: 'Rest timer', desc: 'Show elapsed minutes and seconds since your last set.' };
+const workoutButtonSetting = { name: 'Workout button on new tabs', desc: 'Show a shortcut to the workout log on empty tabs.' };
 const folderSetting = { name: 'Journal folder', desc: 'Path relative to the vault. Saving opens that journal in all workout log tabs.' };
 const garminSetting = { name: 'Garmin agent integration', desc: 'Install the Garmin sync prompt for local agents in this vault. For regular updates, give your agent access to a Garmin Connect Personal API key.' };
 
@@ -377,6 +413,7 @@ class RepJournalSettings extends PluginSettingTab {
       { ...folderSetting, render: (setting) => { this.addJournalFolderControl(setting); } },
       { ...measurementSetting, render: (setting) => { this.addMeasurementSystemControl(setting); } },
       { ...restTimerSetting, render: (setting) => { this.addRestTimerControl(setting); } },
+      { ...workoutButtonSetting, render: (setting) => { this.addWorkoutButtonControl(setting); } },
       ...(Platform.isDesktop ? [{ ...garminSetting, render: (setting: Setting) => { this.addGarminControl(setting); } }] : []),
     ];
   }
@@ -387,6 +424,7 @@ class RepJournalSettings extends PluginSettingTab {
     this.addJournalFolderControl(new Setting(this.containerEl).setName(folderSetting.name).setDesc(folderSetting.desc));
     this.addMeasurementSystemControl(new Setting(this.containerEl).setName(measurementSetting.name).setDesc(measurementSetting.desc));
     this.addRestTimerControl(new Setting(this.containerEl).setName(restTimerSetting.name).setDesc(restTimerSetting.desc));
+    this.addWorkoutButtonControl(new Setting(this.containerEl).setName(workoutButtonSetting.name).setDesc(workoutButtonSetting.desc));
     if (Platform.isDesktop) this.addGarminControl(new Setting(this.containerEl).setName(garminSetting.name).setDesc(garminSetting.desc));
   }
 
@@ -446,6 +484,22 @@ class RepJournalSettings extends PluginSettingTab {
         } catch (error: unknown) {
           control.setValue(this.journal.measurementSystem);
           new Notice(`Could not save the measurement system. ${errorMessage(error)}`);
+        } finally {
+          control.setDisabled(false);
+        }
+      });
+    });
+  }
+
+  private addWorkoutButtonControl(setting: Setting): void {
+    setting.addToggle(control => {
+      control.setValue(this.journal.showWorkoutOnNewTab).onChange(async enabled => {
+        control.setDisabled(true);
+        try {
+          await this.journal.updateShowWorkoutOnNewTab(enabled);
+        } catch (error: unknown) {
+          control.setValue(this.journal.showWorkoutOnNewTab);
+          new Notice(`Could not save the workout button setting. ${errorMessage(error)}`);
         } finally {
           control.setDisabled(false);
         }
