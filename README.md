@@ -73,7 +73,9 @@ Weekly charts aggregate up to 12 Monday-starting weeks through the latest qualif
 
 ## Obsidian plugin
 
-**Open workout log** and the dumbbell ribbon button open Today inside Obsidian. Today follows the vault’s theme and offers the same editing, calendar, and [workout plan](docs/WORKOUT-PLANS.md) views as the standalone app. From **Exercises**, open an exercise’s Markdown note in a new tab.
+Select **Workout** on a new tab to open Today. The shortcut is on by default. You can hide it under **Settings → Rep Journal → Workout button on new tabs**.
+
+The **Open workout log** command and the dumbbell ribbon button also open Today. Today follows the vault’s theme and offers the same editing, calendar, and [workout plan](docs/WORKOUT-PLANS.md) views as the standalone app. From **Exercises**, open an exercise’s Markdown note in a new tab.
 
 Choose **Open exercise note** while logging to open the selected exercise’s Markdown note in a new tab. In **Settings → Rep Journal**, choose pounds or kilograms for new entries and estimated 1RM.
 
