@@ -469,3 +469,27 @@ body.rep-journal-standalone-page { color-scheme: light dark; margin: 0; }
 .rep-journal-modern .weekly-cardio-intensity h3 { font-size: 1rem; }
 .rep-journal-modern .weekly-cardio-intensity strong, .rep-journal-modern .weekly-cardio-zone-total { font-weight: 650; font-size: 1.12rem; }
 .rep-journal-modern .weekly-cardio-coverage { font-size: .82rem; }
+
+.rep-journal-modern dialog.rj-history {
+  box-sizing: border-box;
+  width: min(32rem, 94vw);
+  max-height: 88dvh;
+  overflow: auto;
+  padding: 1.25rem;
+  border: 1px solid var(--background-modifier-border, #9996);
+  border-radius: 16px;
+  background: var(--background-primary, Canvas);
+  color: inherit;
+}
+.rj-history::backdrop { background: #10181fcc; }
+.rj-history header, .rj-history-actions, .rj-history-set {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .6rem;
+  flex-wrap: wrap;
+}
+.rj-history label { display: block; margin: .8rem 0; }
+.rj-history select { display: block; width: 100%; margin-top: .25rem; }
+.rj-history-set { padding: .6rem 0; border-bottom: 1px solid #9994; }
+.rj-history[aria-busy] .rj-history-actions { pointer-events: none; opacity: .6; }

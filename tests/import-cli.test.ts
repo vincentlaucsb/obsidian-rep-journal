@@ -309,7 +309,10 @@ void test('Garmin backfill previews without writes and fills only the matching r
     .replace(/^\{/, '{"externalActivityIdentifier":9007199254740993,');
   await writeFile(source, editedText);
   const input = backfillInput(...Object.keys(garminIds));
+  const zip = join(root, vault.folder, '.history/Workouts/2026-11.zip');
+  const initial = await readFile(zip);
   const preview = runBackfill(root, input);
+  assert.deepEqual(await readFile(zip), initial);
   assert.equal(preview.status, 0);
   assert.partialDeepStrictEqual(preview.output, {
     mode: 'plan', issues: [],
@@ -323,7 +326,7 @@ void test('Garmin backfill previews without writes and fills only the matching r
     ] },
   });
   assert.equal(await readFile(source, 'utf8'), editedText);
-  assert.deepEqual((await readdir(join(root, vault.folder))).sort(), ['Exercises', 'Workouts']);
+  assert.deepEqual((await readdir(join(root, vault.folder))).sort(), ['.history', 'Exercises', 'Workouts']);
 
   const malformed = runBackfill(root, { activities: [...input.activities, { activityId: '071006', elevationGain: { value: 10, unit: 'm' } }] }, true);
   assert.equal(malformed.status, 2);
@@ -392,7 +395,7 @@ void test('a workout changed during Garmin backfill is preserved even with the s
   const applied = await writeGarminElevation(vault, plan);
   assert.partialDeepStrictEqual(applied, { written: { workouts: [] }, issues: [{ code: 'VAULT_WORKOUT_CHANGED' }] });
   assert.equal(await readFile(path, 'utf8'), external);
-  assert.deepEqual((await readdir(join(root, vault.folder))).sort(), ['Exercises', 'Workouts']);
+  assert.deepEqual((await readdir(join(root, vault.folder))).sort(), ['.history', 'Exercises', 'Workouts']);
 });
 
 void test('CSV CLI import, Garmin preview, update and no-op retry preserve all other fields and export bytes', async context => {

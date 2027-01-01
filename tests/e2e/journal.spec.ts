@@ -462,9 +462,10 @@ test('shows a completed set when Today is reopened during its save', async ({ ob
   await journal.getByLabel('Reps', { exact: true }).fill('5');
   await page.evaluate(() => {
     const fs = window.process.getBuiltinModule('node:fs/promises');
-    const rename = fs.rename.bind(fs);
-    fs.rename = async (from, to) => {
-      await rename(from, to);
+    // The first month is created exclusively through a sibling hard link.
+    const link = fs.link.bind(fs);
+    fs.link = async (from, to) => {
+      await link(from, to);
       if (/\d{4}-\d{2}\.csv$/.test(String(to))) {
         document.body.dataset.setSave = 'waiting';
         await new Promise<void>((resolve) => window.addEventListener('resume-set-save', () => resolve(), { once: true }));

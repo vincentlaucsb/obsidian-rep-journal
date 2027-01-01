@@ -38,8 +38,9 @@ async function testVault(context: TestContext) {
   return { root, writeExercise };
 }
 
-void test('standalone opens an empty day and commits while history and the shared CSV lock are held', { timeout: 12000 }, async (context) => {
+for (const fileHistory of [false, true]) void test('standalone opens an empty day and commits while history and the shared CSV lock are held, capture ' + fileHistory, { timeout: 12000 }, async (context) => {
   const { root } = await testVault(context);
+  await writeFile(join(root, journalSettingsFile), JSON.stringify({ journalFolder: folder, fileHistory }));
   const chosen = `${folder}/Exercises/Bench Press.md`;
   for (let index = 0; index < 12; index++) {
     const note = { ...exercise, id: makeId(), name: `Exercise ${index}`, aliases: [] };
@@ -83,7 +84,7 @@ void test('standalone opens an empty day and commits while history and the share
   const actualRead = readFile;
   const reads = context.mock.method(fs, 'readFile', new Proxy(readFile, { apply(target, receiver, args: Parameters<typeof readFile>) {
     const path = normalized(args[0]);
-    if (path.includes('/Exercises/') || path.includes('/Workouts/')) bodies.push(path);
+    if (!path.endsWith('.tmp') && (path.includes('/Exercises/') || path.includes('/Workouts/'))) bodies.push(path);
     if (path.endsWith(`/${historicalPath}`)) {
       enteredHistory.open();
       return releaseHistory.promise.then(() => Reflect.apply(target, receiver, args));
@@ -127,10 +128,16 @@ void test('standalone opens an empty day and commits while history and the share
       last = await response.json() as WorkoutFile;
       assert.equal(last.path, dayPath);
       assert.equal(last.workout.sets.length, count);
-      assert.deepEqual(bodies.map((path) => path.slice(path.lastIndexOf(`/${folder}/`) + 1)), count === 1 ? [chosen, marker] : [chosen, marker, currentPath]);
+      const paths = bodies.map((path) => path.slice(path.lastIndexOf(`/${folder}/`) + 1));
+      if (fileHistory) {
+        assert.deepEqual([...new Set(paths.filter(p => !p.includes('/.history/')))], [chosen, marker, currentPath]);
+        assert.ok(paths.includes(currentPath.replace('/Workouts/', '/.history/Workouts/').replace('.csv', '.zip')));
+      } else assert.deepEqual(paths, count === 1 ? [chosen, marker] : [chosen, marker, currentPath]);
       assert.ok(metadata.every((path) => !path.endsWith(historicalPath) && (!path.includes('/Exercises/') || path.endsWith(`/${chosen}`))));
       if (count === 1) firstMetadata = metadata.length;
-      if (count === 10) assert.equal(metadata.length, firstMetadata);
+      // Antivirus can delay archive replacement on Windows. Every sharing retry
+      // rechecks the target, so only the plain writer has a fixed syscall count.
+      if (count === 10 && !fileHistory) assert.equal(metadata.length, firstMetadata);
     }
     const replies = await Promise.all([post('sets', input), post('sets', input)]);
     for (const reply of replies) {
@@ -311,8 +318,10 @@ void test('standalone replacement retries sharing errors and checks the original
     if (count === 0) throw sharingError;
     return actualRename(source, target);
   };
-  const mockRename: typeof rename = (source, target) => onRename(source, target);
+  const mockRename: typeof rename = (source, target) =>
+    String(target).includes('.history') ? actualRename(source, target) : onRename(source, target);
   const renameMock = context.mock.method(fs, 'rename', mockRename);
+  const workingRenames = () => renameMock.mock.calls.filter(call => !String(call.arguments[1]).includes('.history')).length;
   syncBuiltinESMExports();
   try {
     const saved = await edit(set, 6);
@@ -336,14 +345,14 @@ void test('standalone replacement retries sharing errors and checks the original
     };
     renameMock.mock.resetCalls();
     await assert.rejects(edit(saved.workout.sets[0], 8), /changed/);
-    assert.equal(renameMock.mock.callCount(), 1);
+    assert.equal(workingRenames(), 1);
     assert.equal(await readFile(workoutPath, 'utf8'), outsideText);
 
     onRename = () => Promise.reject(sharingError);
     renameMock.mock.resetCalls();
     retryDelays.length = 0;
     await assert.rejects(edit(outside.sets[0], 8), (error) => error === sharingError);
-    assert.equal(renameMock.mock.callCount(), 8);
+    assert.equal(workingRenames(), 8);
     assert.equal(retryDelays.reduce((total, delay) => total + delay, 0), 2060);
     assert.equal(await readFile(workoutPath, 'utf8'), outsideText);
     assert.equal(await readFile(csvPath, 'utf8'), csv);

@@ -42,6 +42,7 @@ mountJournal(root, {
     void check();
     return () => { cancel.abort(); browser.clearTimeout(timer); };
   },
+  fileHistory: input => post('/api/file-history', input),
   readWorkoutFiles: (paths) => post('/api/workout-changes', { paths }),
   async loadJournal(_refreshCsv, openToday) {
     if (openToday) openToday(await request('/api/journal/today'));

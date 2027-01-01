@@ -21,7 +21,7 @@ type JournalVault = Pick<Vault, 'getMarkdownFiles' | 'getFolderByPath' | 'getFil
   adapter: Pick<Vault['adapter'], 'read'> & Partial<Pick<Vault['adapter'], 'exists' | 'list' | 'mkdir' | 'process' | 'stat' | 'write'>>;
 };
 type JournalRepository = Pick<LedgerRepository, 'root' | 'read' | 'readExercises' | 'readOpenExercise' | 'readAutomaticSessions' | 'appendOpenWorkout' | 'readWorkoutFiles' | 'saveWorkout' | 'saveDaySet' | 'saveExercise' | 'saveStarter' |
-  'writeExport' | 'refreshAutomaticCsv'>;
+  'writeExport' | 'refreshAutomaticCsv' | 'history'>;
 
 export function createObsidianJournalAdapter(
   vault: JournalVault,
@@ -191,7 +191,16 @@ export function createObsidianJournalAdapter(
   }
 
   return {
+    fileHistory: repository.history && (async input => {
+      const result = await repository.history!.fileHistory(input);
+      if (result.restored) {
+        ledger = undefined;
+        await updateAutomaticCsv();
+      }
+      return result;
+    }),
     recordChanged(path) {
+      if (path.startsWith(repository.root + '/Workouts/') && path.endsWith('.csv')) repository.history?.observe();
       if (scan && ((path.startsWith(repository.root + '/Workouts/') && /\.(?:json|csv|rj)$/i.test(path)) ||
         (path.startsWith(repository.root + '/Exercises/') && path.endsWith('.md')))) {
         changes.set(path, ++event);

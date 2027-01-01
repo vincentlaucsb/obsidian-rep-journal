@@ -17,7 +17,7 @@ import { weeklyCardioReport } from '../src/weekly-cardio.ts';
 import { LedgerRecordCache } from '../src/repo/record-cache.ts';
 import { storageFile } from '../src/repo/partitions.ts';
 import { defaultMeasurementSystem, isMeasurementSystem, journalWeightUnit } from '../src/units.ts';
-import { readMonthlyVault, readJournalFolder, readJournalSettingsBytes, resolveImportVaultRoot, updateJournalSettings } from './import-vault.ts';
+import { desktopHistory, readMonthlyVault, readJournalFolder, readJournalSettingsBytes, resolveImportVaultRoot, updateJournalSettings } from './import-vault.ts';
 import { ensureMonthly } from './migrate.ts';
 import { svelteNotices, sveltePlugin } from './svelte-esbuild.ts';
 import {
@@ -26,7 +26,7 @@ import {
 } from './standalone-vault.ts';
 
 const host = '127.0.0.1';
-const postRoutes = new Set(['/api/sets', '/api/workout-edits', '/api/exercises', '/api/exports', '/api/context', '/api/settings',
+const postRoutes = new Set(['/api/file-history', '/api/sets', '/api/workout-edits', '/api/exercises', '/api/exports', '/api/context', '/api/settings',
   '/api/splits', '/api/split-rotation', '/api/workout-changes']);
 const assets = new Map([
   ['/', { file: 'standalone/index.html', type: 'text/html' }],
@@ -91,6 +91,7 @@ export async function startStandalone(vault: string, port = 4317, unit: WeightUn
     return opening;
   }
   await openMonthly();
+  const history = desktopHistory(root, folder);
   function unreadableMonths(issues: { code: string; path: string }[]): string[] {
     const prefix = folder + '/Workouts/';
     return issues.filter(issue => issue.code === 'VAULT_RECORD_UNREADABLE' &&
@@ -98,6 +99,7 @@ export async function startStandalone(vault: string, port = 4317, unit: WeightUn
       .map(issue => issue.path.slice(prefix.length, -4));
   }
   async function read(date?: string) {
+    if (!migrationError) history.observe();
     const vault = await readMonthlyVault(root, folder, records, date);
     if (migrationError) {
       vault.data.issues.unshift(migrationError);
@@ -136,6 +138,7 @@ export async function startStandalone(vault: string, port = 4317, unit: WeightUn
     workoutCursor++;
   }
   function workoutChanged(relative: string) {
+    if (!migrationError && relative.endsWith('.csv')) history.observe();
     if (!relative || /^\d{4}$/.test(relative) || storageFile(relative) || isWorkoutFilePath(workoutsFolder + '/' + relative, folder)) {
       invalidateJournal();
     }
@@ -181,6 +184,7 @@ export async function startStandalone(vault: string, port = 4317, unit: WeightUn
     server.once('close', () => { current?.close(); current = undefined; });
     return start;
   }
+  server.once('close', () => history.cancelObservation());
   const watchers = [
     watchSource(workoutsFolder, workoutChanged),
     watchSource(`${folder}/Exercises`, invalidateJournal),
@@ -202,7 +206,16 @@ export async function startStandalone(vault: string, port = 4317, unit: WeightUn
       if (migrationError && (url.pathname === '/api/workout-edits' || url.pathname === '/api/sets')) {
         throw new Error(migrationError);
       }
-      if (url.pathname === '/api/workout-changes') {
+      if (url.pathname === '/api/file-history') {
+        if (await readJournalFolder(root) !== folder) throw new Error('Journal folder changed. Restart the server.');
+        const result = await history.fileHistory(input);
+        if (result.restored) {
+          invalidateJournal();
+          await openMonthly();
+          await refreshAutomaticCsv().catch(() => { result.warning = 'Month restored. Automatic export needs attention.'; });
+        }
+        json(response, 200, result);
+      } else if (url.pathname === '/api/workout-changes') {
         if (!isRecord(input) || (input.paths !== null && (!Array.isArray(input.paths) || !input.paths.every((path): path is string => typeof path === 'string')))) {
           throw new Error('Choose workout files.');
         }
@@ -231,7 +244,7 @@ export async function startStandalone(vault: string, port = 4317, unit: WeightUn
         json(response, 200, {});
       }
       else if (url.pathname === '/api/workout-edits') {
-        json(response, 200, await editStandaloneWorkout(store, input, localDate(), reportAutomaticCsv, await loadMeasurementSystem()));
+        json(response, 200, { ...await editStandaloneWorkout(store, input, localDate(), reportAutomaticCsv, await loadMeasurementSystem()), historyWarning: history.historyWarning });
       }
       else if (url.pathname === '/api/exercises') {
         const saved = isRecord(input) && 'starterId' in input
@@ -241,7 +254,7 @@ export async function startStandalone(vault: string, port = 4317, unit: WeightUn
       }
       else if (url.pathname === '/api/sets') {
         const system = await loadMeasurementSystem();
-        json(response, 200, await saveStandaloneSet(store, input, journalWeightUnit(system), reportAutomaticCsv, system));
+        json(response, 200, { ...await saveStandaloneSet(store, input, journalWeightUnit(system), reportAutomaticCsv, system), historyWarning: history.historyWarning });
       }
       else if (url.pathname === '/api/context') {
         const context = readContextOptions(input);
