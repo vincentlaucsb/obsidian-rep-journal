@@ -2,12 +2,12 @@ import eslintComments from '@eslint-community/eslint-plugin-eslint-comments';
 import obsidianmd from 'eslint-plugin-obsidianmd';
 import { defineConfig, globalIgnores } from 'eslint/config';
 
-const nodeOnly = ['scripts/**/*.ts', 'tests/**/*.ts'];
+const nodeOnly = ['authoring/**/*.ts', 'scripts/**/*.ts', 'tests/**/*.ts'];
 const unusedVariables = { args: 'all', argsIgnorePattern: '^_', caughtErrors: 'all', caughtErrorsIgnorePattern: '^_', ignoreRestSiblings: true };
 
 export default defineConfig(
   globalIgnores([
-    'dist/**', 'node_modules/**', 'main.js', 'esbuild.config.mjs', 'package.json',
+    'dist/**', 'authoring/**/*.json', 'node_modules/**', 'main.js', 'esbuild.config.mjs', 'package.json',
     'package-lock.json', 'tsconfig.json', 'versions.json', 'test-results/**', 'dev-vault/**',
   ]),
   ...obsidianmd.configs.recommended,

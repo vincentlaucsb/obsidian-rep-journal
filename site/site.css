@@ -48,3 +48,11 @@ th,td { text-align: left; vertical-align: top; padding: .45rem; border-bottom: 1
   .links { gap: .8rem; }
   article { margin-top: 2rem; }
 }
+
+.prompt { margin: 2rem auto; background: var(--surface); border-radius: 1rem; padding: clamp(1rem,4vw,2rem); }
+.prompt h2 { margin: 0; font-size: 1.55rem; }
+.prompt p { margin-bottom: 0; font-size: .9rem; }
+.prompt pre { white-space: pre-wrap; background: var(--paper); margin-top: .35rem; }
+details { margin: 1rem 0; }
+summary { cursor: pointer; font-weight: 650; }
+.prompt textarea { box-sizing: border-box; width: 100%; min-height: 13rem; border: 1px solid var(--border); border-radius: .7rem; padding: .8rem; margin-top: .65rem; background: var(--paper); color: var(--text); font: inherit; }

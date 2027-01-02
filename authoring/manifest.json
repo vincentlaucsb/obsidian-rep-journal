@@ -1,0 +1,12 @@
+{
+  "compatibility": "Rep Journal 0.4.0 Markdown plans and splits, exercise schema 1, JSON import v1/v2, derived CSV",
+  "requires": "Node >=22.18.0, no installation or network",
+  "commands": [
+    ["node check.mjs plan examples/Press.md", "Press and pull, two sections"],
+    ["node check.mjs plan examples/Legs.md", "Leg day, two exercises"],
+    ["node check.mjs split examples/Rotation.md examples/Press.md examples/Legs.md", "two plans then rest"],
+    ["node check.mjs note examples/Carry.md", "Suitcase Carry, meters"],
+    ["node check.mjs import examples/workouts.json preview.csv", "one workout, two sets and a new preview.csv"],
+    ["node check.mjs plan examples/Broken.md", "exit 1 with line numbers and exercise error"]
+  ]
+}

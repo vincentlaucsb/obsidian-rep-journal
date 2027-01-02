@@ -1,3 +1,4 @@
+import { kit } from './site-kit.ts';
 import { build } from 'esbuild';
 import { copyFile, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { marked } from 'marked';
@@ -45,8 +46,9 @@ for (const [id, title] of Object.entries(docs)) {
       `<h${level} id="${heading.toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/ /g, '-')}">${heading}</h${level}>`);
   await page('docs/' + id + '/', title, '<article>' + html + '</article>');
 }
-await page('ai/', 'AI guidance', '<article><h1>Writing plans with AI</h1><p>Share only the routine you want to convert. Ask for a <a href="@base/docs/WORKOUT-PLANS/">Markdown plan</a> with your existing exercise names.</p></article>');
-await page('authoring/', 'Authoring', '<article><h1>Authoring</h1><a href="@base/docs/WORKOUT-PLANS/">Write a plan</a></article>');
+const { ai, guide } = await kit();
+await page('ai/', 'AI prompts', ai);
+await page('authoring/', 'Authoring', guide);
 
 await copyFile('styles.css', 'dist/demo/style.css');
 await writeFile('dist/demo/index.html', expand(await read('site/demo.html')));
