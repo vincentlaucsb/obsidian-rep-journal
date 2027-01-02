@@ -13,8 +13,23 @@
   <header class="tools">
     <a href="@base/">Demo</a>
     <span id="mode">Saved in this browser</span>
-    <button id="about">Demo options</button>
+    <button id="try-button">Try a plan</button>
+    <button id="about">Options</button>
   </header>
+  <dialog id="try" aria-labelledby="try-title">
+    <h2 id="try-title">Try a plan</h2>
+    <p>Paste Markdown or choose a local note. Nothing is uploaded.</p>
+    <button id="sample">Use sample</button>
+    <input type="file" accept=".md" aria-label="Choose Markdown file">
+    <label>Plan Markdown<textarea rows="7" autofocus spellcheck="false" placeholder="## Strength&#10;### Bench Press&#10;3 sets of 8"></textarea></label>
+    <div id="preview"></div>
+    <p role="status"></p>
+    <p><a id="download" hidden download>Download Markdown</a></p>
+    <p>For a real vault, review the text and any links. Put the file in Rep Journal/Plans and add matching exercises first.</p>
+    <button id="save" disabled>Save to demo</button>
+    <button id="start" hidden>Start plan</button>
+    <button id="cancel">Cancel</button>
+  </dialog>
   <dialog id="options" aria-labelledby="options-title">
     <h2 id="options-title">Demo options</h2>
     <p>Explore fictional workouts. Changes stay in this browser. Clearing site data removes them. No vault access is needed.</p>

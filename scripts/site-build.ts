@@ -59,7 +59,7 @@ const notices = ['svgplot-wasm/LICENSE', '@oddbird/popover-polyfill/LICENSE', 'y
 await writeFile('dist/demo/licenses.txt', [...svelteNotices, ...await Promise.all(notices.map(file => read('node_modules/' + file)))].join('\n'));
 const bundle = await build({
   entryPoints: ['site/demo.ts'], outfile: 'dist/demo/demo.js', bundle: true, format: 'esm', metafile: true,
-  platform: 'browser', plugins: [sveltePlugin], alias: { 'quail-csv': 'quail-csv/single' }, minify: true,
+  platform: 'browser', loader: { '.md': 'text' }, plugins: [sveltePlugin], alias: { 'quail-csv': 'quail-csv/single' }, minify: true,
 });
 for (const file of Object.keys(bundle.metafile.inputs)) {
   if (/^(tests|scripts)\/|^node:|\/obsidian\//.test(file)) throw new Error('Unexpected browser dependency ' + file);

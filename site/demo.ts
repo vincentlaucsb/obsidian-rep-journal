@@ -1,3 +1,4 @@
+import { tryPlan } from './try-plan.ts';
 import { apply, isSupported } from '@oddbird/popover-polyfill/fn';
 import { barChart, lineChart, pieChart } from 'svgplot-wasm/embedded';
 import { mountJournal } from '../standalone/app.ts';
@@ -18,12 +19,14 @@ async function start(session = false) {
     document.body.style.colorScheme = value === 'system' ? 'light dark' : value;
   }
   applyTheme(store.theme);
-  const { adapter } = demoAdapter(store.initial, {
+  const demo = demoAdapter(store.initial, {
     enablePopover: async () => { if (!isSupported()) apply(); },
     drawStrengthChart: lineChart, drawWeeklyVolumeChart: barChart, drawWeeklyCardio: pieChart,
   }, store.commit);
+  const { adapter } = demo;
   adapter.planStorage = () => store.positions;
   const mounted = mountJournal(journal, adapter, tag => document.createElement(tag));
+  tryPlan(demo, mounted);
   document.querySelector('#about')!.addEventListener('click', () => options.showModal());
   document.querySelector('#close')!.addEventListener('click', () => options.close());
   const warn = (error: unknown) => { options.querySelector('[role=alert]')!.textContent = String(error); };

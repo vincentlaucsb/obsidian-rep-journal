@@ -3,7 +3,7 @@ import { progressExercises } from '../src/analytics.ts';
 import { readNote } from '../src/exercise-markdown.ts';
 import { automaticCsvFilename, exportSnapshotFilename, serializeExport, toCsv, workoutContext } from '../src/exports.ts';
 import { exerciseFilename, journalFolder as root } from '../src/journal-paths.ts';
-import { exerciseProgress, prepareDaySet, prepareExerciseEdit, prepareStarter, prepareWorkoutEdit,
+import { exerciseProgress, maxPlanBytes, prepareDaySet, prepareExerciseEdit, prepareStarter, prepareWorkoutEdit,
   readLogSetInput, workoutSaveResult, workoutStarters } from '../src/journal-workflow.ts';
 import { changeWorkout, compareWorkouts, createWorkout, exerciseFrontmatter, localDate, makeId,
   type Exercise, type LedgerData } from '../src/model.ts';
@@ -55,6 +55,23 @@ export async function ledger({ files }: Vault): Promise<LedgerData> {
   data.workouts.sort((a, b) => compareWorkouts(a.workout, b.workout));
   data.exercises.sort((a, b) => a.name.localeCompare(b.name));
   return data;
+}
+
+function resolvePlan(text: string, data: LedgerData) {
+  const result = parseWorkoutPlan(text, data.exercises);
+  return result.plan ? result : parseWorkoutPlan(text, progressExercises(data));
+}
+
+function newPlan(text: string, vault: Vault, data: LedgerData) {
+  if (new TextEncoder().encode(text).length > maxPlanBytes) throw new Error('Use a plan up to 512 KiB.');
+  const result = resolvePlan(text, data);
+  if (result.issues) throw new Error(result.issues.map(i => 'Line ' + i.line + ' — ' + i.message).join('\n'));
+  const name = result.plan.title?.slice(0, 96) || 'My plan';
+  const paths = new Set(planPaths(vault).map(p => p.toLowerCase()));
+  let path: string;
+  let number = 1;
+  do { path = root + '/Plans/' + exerciseFilename({ name }, number++); } while (paths.has(path.toLowerCase()));
+  return { plan: result.plan, note: { path, title: path.slice(path.lastIndexOf('/') + 1, -3) } };
 }
 
 function planPaths(vault: Vault) {
@@ -113,8 +130,7 @@ export function demoAdapter(initial: Vault, host: Host, commit: (vault: Vault) =
     async readPlan(path) {
       const text = current.files[path];
       const data = await ledger(current);
-      const result = parseWorkoutPlan(text, data.exercises);
-      return result.plan ? result : parseWorkoutPlan(text, progressExercises(data));
+      return resolvePlan(text, data);
     },
     loadSplits: () => splits(current, today).load(),
     createSplit: input => change(draft => splits(draft, today).create(input)),
@@ -154,5 +170,16 @@ export function demoAdapter(initial: Vault, host: Host, commit: (vault: Vault) =
       return path;
     }),
   };
-  return { adapter, change };
+  return {
+    adapter,
+    async preview(text: string) {
+      const snapshot = current;
+      return newPlan(text, snapshot, await ledger(snapshot));
+    },
+    savePlan: (text: string) => change((draft, data) => {
+      const { note } = newPlan(text, draft, data);
+      draft.files[note.path] = text;
+      return note;
+    }),
+  };
 }

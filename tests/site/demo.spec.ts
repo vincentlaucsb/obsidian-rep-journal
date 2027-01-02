@@ -21,7 +21,7 @@ test('offline Today → PR → Progress', async ({ page, context }) => {
 test('reload, confirmed reset and storage isolation', async ({ page }) => {
   await page.goto('demo/');
   const button = (name: string) => page.getByRole('button', { name, exact: true });
-  await page.evaluate(() => localStorage.setItem('another-site', 'keep'));
+  await page.evaluate(() => window.localStorage.setItem('another-site', 'keep'));
   await button('Log another set for Bench Press').click();
   await button('Use last set').click();
   await button('Log set').click();
@@ -30,12 +30,12 @@ test('reload, confirmed reset and storage isolation', async ({ page }) => {
   await expect(button('Edit set 2 for Bench Press')).toBeVisible();
   await page.reload();
   await expect(button('Edit set 2 for Bench Press')).toBeVisible();
-  await button('Demo options').click();
+  await button('Options').click();
   await button('Reset demo').click();
   await Promise.all([page.waitForEvent('load'), button('Replace demo data').click()]);
   await expect(button('Edit set 1 for Bench Press')).toBeVisible();
   await expect(button('Edit set 2 for Bench Press')).toHaveCount(0);
-  expect(await page.evaluate(() => localStorage.getItem('another-site'))).toBe('keep');
+  expect(await page.evaluate(() => window.localStorage.getItem('another-site'))).toBe('keep');
 });
 
 test('blocked storage needs explicit opt-in', async ({ page }) => {

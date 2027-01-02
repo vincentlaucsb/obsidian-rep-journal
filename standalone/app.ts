@@ -27,7 +27,7 @@ import { convertDistance, convertWeight, displayUnits, entryUnits, isMeasurement
 type JournalData = LedgerData & { unreadable?: string[]; unreadableMonths?: string[]; starters: ExerciseChoice[]; today: string; unit: WeightUnit; measurementSystem: MeasurementSystem; restTimerEnabled: boolean; vaultKey: string; datedPlans: DatedPlanNote[] };
 
 export interface JournalAdapter {
-  planStorage?(): PlanStorage;
+  planStorage?: () => PlanStorage;
   mountSyncIndicator?(nav: HTMLElement): () => void;
   watchWorkoutFiles?(onChange: (paths: string[] | null) => Promise<void>): () => void;
   readWorkoutFiles?(paths: string[] | null): Promise<{ files: WorkoutFile[]; unreadable: string[]; unreadableMonths?: string[] }>;

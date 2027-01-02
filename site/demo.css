@@ -7,3 +7,17 @@ dialog::backdrop { background: #08140799; }
 :focus-visible { outline: 3px solid light-dark(#34573d,#d0e69e); outline-offset: 2px; }
 
 .tools a { color: inherit; font-weight: 750; }
+
+#try { overflow-wrap: anywhere; }
+#try textarea { display: block; box-sizing: border-box; border-radius: .6rem; width: 100%; font: 1rem/1.4 monospace; padding: .65rem; }
+#try input { max-width: 100%; margin-block: .9rem; }
+#try a { color: inherit; }
+#preview, #try [role=status] { white-space: pre-wrap; margin-top: .7rem; }
+#preview:not(:empty) { padding: .8rem; background: light-dark(#e0ead7,#304330); border-radius: .7rem; }
+#try button:disabled { opacity: .55; }
+#try button:enabled:is(#start,#save) { background: light-dark(#34573d,#d0e69e); color: light-dark(white,#202a22); }
+@media(max-width:520px) {
+  .tools { gap: .15rem .45rem; font-size: .81rem; }
+  .tools button { padding-inline: .5rem; }
+  #mode { font-size: .76rem; max-width: 6rem; text-align: center; }
+}
