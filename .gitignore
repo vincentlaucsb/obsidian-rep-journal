@@ -13,3 +13,4 @@ node_modules/
 /journal-*.heapsnapshot
 /release-assets/
 /dev-vault/
+/dist/

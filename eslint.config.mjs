@@ -7,7 +7,7 @@ const unusedVariables = { args: 'all', argsIgnorePattern: '^_', caughtErrors: 'a
 
 export default defineConfig(
   globalIgnores([
-    'node_modules/**', 'main.js', 'esbuild.config.mjs', 'package.json',
+    'dist/**', 'node_modules/**', 'main.js', 'esbuild.config.mjs', 'package.json',
     'package-lock.json', 'tsconfig.json', 'versions.json', 'test-results/**', 'dev-vault/**',
   ]),
   ...obsidianmd.configs.recommended,
@@ -76,7 +76,7 @@ export default defineConfig(
     },
   },
   {
-    files: ['standalone/bootstrap.ts'],
+    files: ['standalone/bootstrap.ts', 'site/**/*.ts'],
     rules: {
       // This browser-only entry point does not have Obsidian's DOM helpers.
       'obsidianmd/prefer-create-el': 'off',
