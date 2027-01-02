@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 
-const base = '/obsidian-rep-journal/';
+import { base } from './site-paths.ts';
 const types: Record<string, string> = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript',
   '.png': 'image/png', '.md': 'text/plain', '.svg': 'image/svg+xml', '.zip': 'application/zip', '.wasm': 'application/wasm' };
 createServer((req, res) => {

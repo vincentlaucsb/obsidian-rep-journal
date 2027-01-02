@@ -5,3 +5,5 @@ dialog { max-width: min(32rem,82vw); border: 0; border-radius: 1rem; padding: 1.
 dialog h2 { margin-top: 0; }
 dialog::backdrop { background: #08140799; }
 :focus-visible { outline: 3px solid light-dark(#34573d,#d0e69e); outline-offset: 2px; }
+
+.tools a { color: inherit; font-weight: 750; }

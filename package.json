@@ -40,6 +40,8 @@
     "esbuild": "^0.25.12",
     "eslint": "^9.39.5",
     "eslint-plugin-obsidianmd": "^0.4.2",
+    "fflate": "0.8.4",
+    "marked": "18.4.5",
     "obsidian": "1.13.1",
     "papaparse": "5.7.2",
     "svelte-check": "4.7.8",
