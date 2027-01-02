@@ -598,7 +598,7 @@ test('logs, charts, and restores a weighted set offline', { tag: '@offline-chart
   await expect(editSet).toBeVisible();
   const workouts = join(vault, 'Rep Journal', 'Workouts');
   const day = localDate();
-  expect((await readdir(workouts)).sort()).toEqual([day.slice(0, 7) + '.csv', 'format.rj']);
+  expect((await readdir(workouts)).sort()).toEqual(['.history', day.slice(0, 7) + '.csv', 'format.rj']);
   const workout = await readSession(vault, day);
   expect(workout.date).toBe(day);
   expect(workout.sets).toHaveLength(1);

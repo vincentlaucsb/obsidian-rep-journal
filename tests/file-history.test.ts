@@ -82,3 +82,27 @@ void test('failed preparation preserves disk and failed archive publish reports 
   await history.fileHistory({ action: 'recover', confirmed: true, source: 'staged', month: '2027-01' });
   assert.equal((await append()).workout.sets.length, 1);
 });
+
+void test('old monthly archives are copied only into an empty location and stay recoverable', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'history-legacy-'));
+  const folder = 'Rep Journal', month = '2027-01', source = 'live';
+  const host = desktopHost(fs, p => join(root, p), makeId, wait);
+  const history = new MonthHistory(folder, host, async () => true, async () => {}, () => {}, wait);
+  t.after(async () => { await history.dispose(); await rm(root, { recursive: true, force: true }); });
+  const path = folder + '/Workouts/' + month + '.csv';
+  await mkdir(join(root, folder, 'Workouts'), { recursive: true });
+  const current = join(root, folder, 'Workouts/.history', month + '.csv.zip');
+  const old = join(root, folder, '.history/Workouts', month + '.zip');
+  await history.write(path, () => 'weight,185', async () => assert.fail());
+  const original = await readFile(current);
+  await mkdir(join(root, folder, '.history/Workouts'), { recursive: true });
+  await fs.rename(current, old);
+  await unlink(join(root, path));
+  const response = await history.fileHistory({ action: 'list', month, source });
+  assert.equal(response.rows?.length, 1);
+  assert.deepEqual(await readFile(current), original);
+  assert.deepEqual(await readFile(old), original);
+  await assert.rejects(readFile(join(root, path)), { code: 'ENOENT' });
+  await assert.rejects(history.write(path, () => 'unexpected', async () => assert.fail()), /missing/);
+  await assert.rejects(history.write(folder + '/Exports/2027-01.csv', () => 'skip', async () => assert.fail()), /workout month/);
+});

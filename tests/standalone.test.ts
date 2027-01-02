@@ -512,7 +512,7 @@ void test('standalone progress and export use the active journal and preserve th
   await mkdir(csvPath);
   const change = { kind: 'remove', original: later.sets[1] };
   const saved = await post('workout-edits', { date, workoutId: later.id, change });
-  assert.equal(saved.status, 200);
+  assert.equal(saved.status, 200, saved.ok ? undefined : await saved.text());
   assert.equal((await readImportVault(root)).data.workouts.find(file => file.workout.id === later.id)!.workout.sets.length, 2);
   assert.equal(await readFile(laterPath, 'utf8'), JSON.stringify(later));
   assert.equal(await readFile(backupPath, 'utf8'), toCsv(originalData));

@@ -131,7 +131,7 @@ for (const fileHistory of [false, true]) void test('standalone opens an empty da
       const paths = bodies.map((path) => path.slice(path.lastIndexOf(`/${folder}/`) + 1));
       if (fileHistory) {
         assert.deepEqual([...new Set(paths.filter(p => !p.includes('/.history/')))], [chosen, marker, currentPath]);
-        assert.ok(paths.includes(currentPath.replace('/Workouts/', '/.history/Workouts/').replace('.csv', '.zip')));
+        assert.ok(paths.includes(currentPath.replace('/Workouts/', '/Workouts/.history/') + '.zip'));
       } else assert.deepEqual(paths, count === 1 ? [chosen, marker] : [chosen, marker, currentPath]);
       assert.ok(metadata.every((path) => !path.endsWith(historicalPath) && (!path.includes('/Exercises/') || path.endsWith(`/${chosen}`))));
       if (count === 1) firstMetadata = metadata.length;
@@ -356,7 +356,7 @@ void test('standalone replacement retries sharing errors and checks the original
     assert.equal(retryDelays.reduce((total, delay) => total + delay, 0), 2060);
     assert.equal(await readFile(workoutPath, 'utf8'), outsideText);
     assert.equal(await readFile(csvPath, 'utf8'), csv);
-    assert.deepEqual((await readdir(dirname(workoutPath))).sort(), [basename(workoutPath), 'format.rj']);
+    assert.deepEqual((await readdir(dirname(workoutPath))).sort(), ['.history', basename(workoutPath), 'format.rj']);
     assert.deepEqual(await readdir(dirname(csvPath)), [basename(csvPath)]);
   } finally {
     context.mock.restoreAll();

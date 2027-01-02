@@ -490,6 +490,16 @@ body.rep-journal-standalone-page { color-scheme: light dark; margin: 0; }
   flex-wrap: wrap;
 }
 .rj-history label { display: block; margin: .8rem 0; }
+.rep-journal-modern .rj-history .rj-history-capture { display: flex; align-items: center; gap: .6rem; }
+.rep-journal-modern .rj-history input[type=checkbox] {
+  width: 1.15rem;
+  height: 1.15rem;
+  min-height: 0;
+  flex: none;
+  padding: 0;
+  margin: 0;
+  border-radius: .25rem;
+}
 .rj-history select { display: block; width: 100%; margin-top: .25rem; }
 .rj-history-set { padding: .6rem 0; border-bottom: 1px solid #9994; }
 .rj-history[aria-busy] .rj-history-actions { pointer-events: none; opacity: .6; }

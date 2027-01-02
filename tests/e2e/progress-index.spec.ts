@@ -58,7 +58,7 @@ test('returning to Log and Progress reuses loaded records until a month changes'
   await expect(badge).toBeVisible();
   await button('← Workout log').click();
   // Wait for the asynchronous first baseline, including the unopened month.
-  const archive = (date: string) => join(vault, 'Rep Journal', '.history', 'Workouts', date.slice(0, 7) + '.zip');
+  const archive = (date: string) => join(vault, 'Rep Journal', 'Workouts', '.history', date.slice(0, 7) + '.csv.zip');
   for (const date of [older, today]) {
     await expect.poll(() => readFile(archive(date), 'hex').catch(() => '')).toMatch(/^504b0304/);
   }

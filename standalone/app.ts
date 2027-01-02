@@ -287,7 +287,7 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
       await sources();
     }));
     dialog.append(el('header', {}, el('h2', {}, 'File history'), close),
-      el('label', {}, capture, ' Keep the last 30 revisions per month'),
+      el('label', { class: 'rj-history-capture' }, capture, ' Keep the last 30 revisions per month'),
       el('label', {}, 'Month', month), el('label', {}, 'Archive', source), recovery,
       el('label', {}, 'Revision', revision), status, actions, preview);
     root.append(dialog);
@@ -321,10 +321,10 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
         el('a', { href, download: selected.month + '-r' + selected.id + '.csv' }).click();
         hostWindow.setTimeout(() => URL.revokeObjectURL(href), 10000);
       })));
-      const { files, ticket, missing, warning } = await request({ action: 'preview', ...selected });
+      const { files, ticket, missing, current, warning } = await request({ action: 'preview', ...selected });
       if (!files) { status.textContent = warning ?? 'Preview unavailable.'; return; }
       const sets = files.reduce((sum, f) => sum + f.workout.sets.length, 0);
-      status.textContent = files.length + (files.length === 1 ? ' session' : ' sessions') + ' · ' + sets + (sets === 1 ? ' set' : ' sets') + (dirty() ? ' · Finish editing before restoring.' : '');
+      status.textContent = (current ? 'Current version · ' : '') + files.length + (files.length === 1 ? ' session' : ' sessions') + ' · ' + sets + (sets === 1 ? ' set' : ' sets') + (dirty() ? ' · Finish editing before restoring.' : '');
       for (const { workout } of files) {
         preview.append(el('h3', {}, workout.date), ...workout.sets.map(set =>
           el('div', { class: 'rj-history-set' }, el('strong', {}, set.exerciseName), el('span', {}, setValues(set).join(' · ')))));

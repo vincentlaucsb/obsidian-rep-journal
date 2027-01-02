@@ -1,4 +1,4 @@
-import type { Filesystem } from '../vendor/history-cpp/index.mjs';
+import type { Filesystem } from '@revision-history/zip';
 import { withDesktopJournalLock } from './desktop-journal-settings.ts';
 import { isRecord } from './model.ts';
 import type { LedgerVault } from './repo/vault-records.ts';

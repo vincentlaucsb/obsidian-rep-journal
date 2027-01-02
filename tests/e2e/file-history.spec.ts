@@ -49,8 +49,10 @@ for (const host of ['desktop', 'mobile adapter', 'standalone']) {
         await info.attach('time to populated history', {
           body: String(Math.round(await page.evaluate(() => performance.now()) - start)) + ' ms', contentType: 'text/plain',
         });
+        await expect(dialog.getByRole('status')).toContainText('Current version');
         await select.selectOption('1');
         await expect(dialog.locator('section')).toContainText('185 lb');
+        expect(await text()).toBe(edited);
         await page.screenshot({ path: info.outputPath('history.png') });
         page.on('dialog', d => { void d.accept(); });
         await button('Restore revision').click();
