@@ -10,7 +10,6 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { stringify } from 'yaml';
 import { readNote } from '../src/exercise-markdown.ts';
-export { exerciseNoteHeader } from '../src/exercise-markdown.ts';
 import { appendExerciseGuides } from '../src/exercise-guides.ts';
 import { automaticCsvFilename, toCsv } from '../src/exports.ts';
 import { exerciseFilename, journalFolder, journalSettingsFile, normalizeJournalFolder, parseJournalFolder } from '../src/journal-paths.ts';

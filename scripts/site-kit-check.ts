@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import process from 'node:process';
 import { unzipSync } from 'fflate';
+import { csvEngine } from '../src/quail.ts';
 import Papa from 'papaparse';
 
 const dir = await mkdtemp(join(tmpdir(), 'journal-kit-'));
@@ -31,7 +32,11 @@ try {
   assert.equal(bad.status, 1);
   assert.match(bad.stderr, /Line 4.*Mystery Machine/);
   assert.deepEqual(JSON.parse(run('import', 'examples/workouts.json', 'preview.csv')), { workouts: 1, sets: 2 });
-  const rows = Papa.parse<Record<string, string>>(await readFile(join(dir, 'preview.csv'), 'utf8'), { header: true, skipEmptyLines: true });
+  const source = await readFile(join(dir, 'preview.csv'), 'utf8');
+  const parsed = (await csvEngine()).parse(source, { dynamicTyping: false });
+  assert.equal(parsed[1][6], 'Développé, "pause"');
+  assert.equal(parsed[1][9], '62.125');
+  const rows = Papa.parse<Record<string, string>>(source, { header: true, skipEmptyLines: true });
   assert.deepEqual(rows.errors, []);
   assert.equal(rows.data[0].exercise_name, 'Développé, "pause"');
   assert.equal(rows.data[0].load_value, '62.125');

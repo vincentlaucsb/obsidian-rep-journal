@@ -5,10 +5,11 @@ import { randomUUID } from 'node:crypto';
 import { setImmediate, setTimeout as wait } from 'node:timers/promises';
 import { parseDocument } from 'yaml';
 import { exactRepRecordIds, progressExercises } from '../src/analytics.ts';
+import { exerciseNoteHeader } from '../src/exercise-markdown.ts';
 import { readCatalogExercise } from '../src/catalog.ts';
 import { exportSnapshotFilename, serializeExport, type ExportFormat } from '../src/exports.ts';
 import {
-  desktopMonthWriter, listWorkoutFiles, requireCsvLayout, ensureDirectory, exerciseNoteHeader, existingVaultFile, hasErrorCode, isInside, lockImportVault, readImportExercises, readImportVault, readJournalFolder, readLiveImportExercise,
+  desktopMonthWriter, listWorkoutFiles, requireCsvLayout, ensureDirectory, existingVaultFile, hasErrorCode, isInside, lockImportVault, readImportExercises, readImportVault, readJournalFolder, readLiveImportExercise,
   replaceVaultFile, writeAutomaticCsv, writeImportVault, writeNewFile,
 } from './import-vault.ts';
 import { isWorkoutPlanPath, maxPlanBytes, prepareDaySet, prepareExerciseEdit, prepareLogSet, prepareStarter, prepareWorkoutEdit, readLogSetInput, workoutSaveResult, type WorkoutSaveResult, type PlanNote } from '../src/journal-workflow.ts';

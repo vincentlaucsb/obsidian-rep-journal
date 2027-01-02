@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { kit } from './site-kit.ts';
 import { build } from 'esbuild';
 import { copyFile, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
@@ -27,7 +28,9 @@ async function page(path: string, title: string, content: string) {
 </body></html>`));
 }
 
-await rm('dist', { recursive: true, force: true });
+const dist = resolve(import.meta.dirname, '../dist');
+if (dist !== resolve('dist')) throw new Error('Build from the repository root.');
+await rm(dist, { recursive: true, force: true });
 await mkdir('dist/demo', { recursive: true });
 for (const name of ['today.png', 'icon.svg', 'site.css']) await copyFile('site/' + name, 'dist/' + name);
 await page('', 'Workout log', await read('site/home.html'));

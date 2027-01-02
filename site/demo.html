@@ -12,11 +12,11 @@
 <body class="rep-journal-standalone-page">
   <header class="tools">
     <a href="@base/">Demo</a>
-    <span id="mode">Saved in this browser</span>
+    <span id="mode" role="status">Saved in this browser</span>
     <button id="try-button">Try a plan</button>
     <button id="about">Options</button>
   </header>
-  <dialog id="try" aria-labelledby="try-title">
+  <dialog id="try-plan" aria-labelledby="try-title">
     <h2 id="try-title">Try a plan</h2>
     <p>Paste Markdown or choose a local note. Nothing is uploaded.</p>
     <button id="sample">Use sample</button>
@@ -26,14 +26,17 @@
     <p role="status"></p>
     <p><a id="download" hidden download>Download Markdown</a></p>
     <p>For a real vault, review the text and any links. Put the file in Rep Journal/Plans and add matching exercises first.</p>
+    <div class="confirm-plan">
     <button id="save" disabled>Save to demo</button>
     <button id="start" hidden>Start plan</button>
     <button id="cancel">Cancel</button>
+    </div>
   </dialog>
   <dialog id="options" aria-labelledby="options-title">
     <h2 id="options-title">Demo options</h2>
     <p>Explore fictional workouts. Changes stay in this browser. Clearing site data removes them. No vault access is needed.</p>
-    <p>Export saves copies in the virtual journal. Your local vault stays separate.</p>
+    <p>Export downloads a copy and saves it in the virtual journal. Your local vault stays separate.</p>
+    <p>Try the + beside Bench Press. Choose Use last set and add 5 lb, then check the chart.</p>
     <label>Theme <select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
     <p><button id="reset">Reset demo</button> <button id="close">Close</button></p>
     <section hidden id="confirm"><p>Replace demo workouts, plans, drafts and settings with fresh examples?</p><button id="replace">Replace demo data</button></section>

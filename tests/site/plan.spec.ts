@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixture.ts';
 import { parseWorkoutPlan } from '../../src/workout-plan.ts';
 import { starterExercises } from '../../src/catalog.ts';
 import { published } from '../../scripts/site-paths.ts';
@@ -29,7 +29,7 @@ test('copy a prompt, preview a published example, download, save and start', asy
   await expect(page.locator('[data-plan-path]')).toContainText('Bench Press');
   await button('Try a plan').click();
   await button('Use sample').click();
-  await expect(page.locator('#try [role=status]')).toContainText('Press and pull (2).md');
+  await expect(page.locator('#try-plan [role=status]')).toContainText('Press and pull (2).md');
   await button('Save to demo').click();
   await button('Close').click();
   await expect(page.locator('[data-plan-path]')).toHaveCount(1);
@@ -40,14 +40,13 @@ test('invalid files, untrusted notes and cancel never mutate the demo', async ({
   const snapshot = () => page.evaluate(() => JSON.stringify(window.localStorage));
   const before = await snapshot();
   await page.getByLabel('Choose Markdown file').setInputFiles('authoring/examples/Broken.md');
-  await expect(page.locator('#try [role=status]')).toContainText('Mystery Machine');
+  await expect(page.locator('#try-plan [role=status]')).toContainText('Mystery Machine');
   await expect(page.getByText('Save to demo')).toBeDisabled();
   await page.getByLabel('Plan Markdown').fill('## Pair\nMode: superset\n### Bench Press');
-  await expect(page.locator('#try [role=status]')).toContainText('at least two');
+  await expect(page.locator('#try-plan [role=status]')).toContainText('at least two');
   await page.getByLabel('Plan Markdown').fill('## Safe\n### Bench Press\n<img src="https://example.org/no">');
   await expect(page.locator('#preview')).toContainText('<img');
   await expect(page.locator('#preview img')).toHaveCount(0);
   await page.getByText('Cancel', { exact: true }).click();
   expect(await snapshot()).toEqual(before);
 });
-

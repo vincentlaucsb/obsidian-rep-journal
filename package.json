@@ -8,6 +8,11 @@
     "node": ">=22.18.0"
   },
   "scripts": {
+    "site:build": "node scripts/site-build.ts",
+    "site:preview": "node scripts/site-preview.ts",
+    "site:dev": "npm run site:build && npm run site:preview",
+    "site:check": "node scripts/site-kit-check.ts && playwright test --config tests/site/playwright.config.ts",
+    "site:smoke": "node scripts/site-smoke.ts",
     "dev": "node esbuild.config.mjs --watch",
     "build": "npm run typecheck && node esbuild.config.mjs",
     "typecheck": "svelte-check --tsconfig ./tsconfig.json",

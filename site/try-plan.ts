@@ -4,7 +4,7 @@ import type { MountedJournal } from '../standalone/app.ts';
 import type { demoAdapter } from './vault.ts';
 
 export function tryPlan(demo: ReturnType<typeof demoAdapter>, mounted: MountedJournal) {
-  const dialog = document.querySelector<HTMLDialogElement>('#try')!;
+  const dialog = document.querySelector<HTMLDialogElement>('#try-plan')!;
   const input = dialog.querySelector('textarea')!;
   const file = dialog.querySelector('input')!;
   const load = dialog.querySelector<HTMLButtonElement>('#sample')!;
@@ -58,7 +58,7 @@ export function tryPlan(demo: ReturnType<typeof demoAdapter>, mounted: MountedJo
     clear();
     input.value = '';
     if (!/\.md$/i.test(selected.name) || selected.size > maxPlanBytes) {
-      status.textContent = 'Choose a Markdown (.md) file up to 512 KiB.';
+      status.textContent = 'Choose a Markdown (.md) file up to 524,288 bytes.';
       return;
     }
     const request = version;

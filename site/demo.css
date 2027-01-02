@@ -8,16 +8,26 @@ dialog::backdrop { background: #08140799; }
 
 .tools a { color: inherit; font-weight: 750; }
 
-#try { overflow-wrap: anywhere; }
-#try textarea { display: block; box-sizing: border-box; border-radius: .6rem; width: 100%; font: 1rem/1.4 monospace; padding: .65rem; }
-#try input { max-width: 100%; margin-block: .9rem; }
-#try a { color: inherit; }
-#preview, #try [role=status] { white-space: pre-wrap; margin-top: .7rem; }
+#try-plan { overflow-wrap: anywhere; }
+#try-plan textarea { display: block; box-sizing: border-box; border-radius: .6rem; width: 100%; font: 1rem/1.4 monospace; padding: .65rem; }
+#try-plan input { max-width: 100%; margin-block: .9rem; }
+#try-plan a { color: inherit; }
+#preview, #try-plan [role=status] { white-space: pre-wrap; margin-top: .7rem; }
 #preview:not(:empty) { padding: .8rem; background: light-dark(#e0ead7,#304330); border-radius: .7rem; }
-#try button:disabled { opacity: .55; }
-#try button:enabled:is(#start,#save) { background: light-dark(#34573d,#d0e69e); color: light-dark(white,#202a22); }
+#try-plan button:disabled { opacity: .55; }
+#try-plan button:enabled:is(#start,#save) { background: light-dark(#34573d,#d0e69e); color: light-dark(white,#202a22); }
 @media(max-width:520px) {
   .tools { gap: .15rem .45rem; font-size: .81rem; }
   .tools button { padding-inline: .5rem; }
   #mode { font-size: .76rem; max-width: 6rem; text-align: center; }
 }
+
+.tools { position: sticky; top: 0; z-index: 3; }
+#journal .masthead { top: var(--tools-height, 0); }
+#journal .masthead-content, #journal .rj-workspace { margin-inline: auto; max-width: 60rem; }
+#journal :focus-visible { scroll-margin-block-start: calc(var(--tools-height, 0px) + 6rem); }
+
+dialog { box-sizing: border-box; max-width: min(36rem,95vw); max-height: 94dvh; }
+#try-plan label { display: block; }
+#try-plan { padding-bottom: 0; }
+.confirm-plan { display: flex; gap: .5rem; flex-wrap: wrap; position: sticky; bottom: 0; padding-block: .8rem; background: inherit; }

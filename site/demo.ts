@@ -12,7 +12,18 @@ const mode = document.querySelector<HTMLElement>('#mode')!;
 const journal = document.querySelector<HTMLElement>('#journal')!;
 
 async function start(session = false) {
-  const store = await openDemo(session ? undefined : window.localStorage);
+  let store;
+  try {
+    store = await openDemo(session ? undefined : window.localStorage, () => {
+      mode.textContent = 'Plan position only saved until reload';
+    });
+  } catch (error) {
+    if (session) throw error;
+    blocked.oncancel = event => event.preventDefault();
+    blocked.showModal();
+    document.querySelector('#session')!.addEventListener('click', () => { blocked.close(); void start(true); });
+    return;
+  }
   if (session) mode.textContent = 'Session only · lost on reload';
   function applyTheme(value: string) {
     theme.value = value;
@@ -25,8 +36,20 @@ async function start(session = false) {
   }, store.commit);
   const { adapter } = demo;
   adapter.planStorage = () => store.positions;
+  const saveExport = adapter.saveExport.bind(adapter);
+  adapter.saveExport = async format => {
+    const path = await saveExport(format);
+    const link = document.createElement('a');
+    link.download = path.split('/').pop()!;
+    link.href = URL.createObjectURL(new Blob([store.readExport(path)], { type: format === 'csv' ? 'text/csv' : 'application/json' }));
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    return path;
+  };
   const mounted = mountJournal(journal, adapter, tag => document.createElement(tag));
   tryPlan(demo, mounted);
+  const tools = document.querySelector<HTMLElement>('.tools')!;
+  new ResizeObserver(() => journal.style.setProperty('--tools-height', tools.offsetHeight + 'px')).observe(tools);
   document.querySelector('#about')!.addEventListener('click', () => options.showModal());
   document.querySelector('#close')!.addEventListener('click', () => options.close());
   const warn = (error: unknown) => { options.querySelector('[role=alert]')!.textContent = String(error); };
@@ -45,9 +68,4 @@ async function start(session = false) {
   });
 }
 
-try { await start(); }
-catch {
-  blocked.oncancel = event => event.preventDefault();
-  blocked.showModal();
-  document.querySelector('#session')!.addEventListener('click', () => { blocked.close(); void start(true); });
-}
+await start();

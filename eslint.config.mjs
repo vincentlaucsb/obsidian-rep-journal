@@ -83,7 +83,7 @@ export default defineConfig(
     },
   },
   {
-    files: ['tests/standalone.test.ts', 'tests/standalone-vault.test.ts'],
+    files: ['scripts/site-smoke.ts', 'tests/standalone.test.ts', 'tests/standalone-vault.test.ts'],
     rules: { 'no-restricted-globals': 'off' },
   },
 );
