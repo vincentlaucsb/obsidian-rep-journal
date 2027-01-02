@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Demo · Rep Journal</title>
+  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./demo.css">
+  <script type="module" src="./demo.js"></script>
+</head>
+<body class="rep-journal-standalone-page">
+  <header class="tools">
+    <strong>Demo</strong>
+    <span id="mode">Saved in this browser</span>
+    <button id="about">Demo options</button>
+  </header>
+  <dialog id="options" aria-labelledby="options-title">
+    <h2 id="options-title">Demo options</h2>
+    <p>Explore fictional workouts. Changes stay in this browser. Clearing site data removes them. No vault access is needed.</p>
+    <p>Export saves copies in the virtual journal. Your local vault stays separate.</p>
+    <label>Theme <select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+    <p><button id="reset">Reset demo</button> <button id="close">Close</button></p>
+    <section hidden id="confirm"><p>Replace demo workouts, plans, drafts and settings with fresh examples?</p><button id="replace">Replace demo data</button></section>
+    <span role="alert"></span>
+  </dialog>
+  <div id="journal" class="rep-journal-standalone"></div>
+  <dialog id="blocked" aria-labelledby="blocked-title">
+    <h2 id="blocked-title">Browser storage unavailable</h2>
+    <p>Try the demo for this page only. Reloading will discard session changes. Any existing saved demo stays untouched.</p>
+    <button id="session">Start session only</button>
+  </dialog>
+</body>
+</html>
