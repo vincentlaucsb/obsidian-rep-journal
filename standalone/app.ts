@@ -27,6 +27,7 @@ import { convertDistance, convertWeight, displayUnits, entryUnits, isMeasurement
 type JournalData = LedgerData & { unreadable?: string[]; unreadableMonths?: string[]; starters: ExerciseChoice[]; today: string; unit: WeightUnit; measurementSystem: MeasurementSystem; restTimerEnabled: boolean; vaultKey: string; datedPlans: DatedPlanNote[] };
 
 export interface JournalAdapter {
+  fileHistory?: import('../src/month-history.ts').HistoryRequest;
   mountSyncIndicator?(nav: HTMLElement): () => void;
   watchWorkoutFiles?(onChange: (paths: string[] | null) => Promise<void>): () => void;
   readWorkoutFiles?(paths: string[] | null): Promise<{ files: WorkoutFile[]; unreadable: string[]; unreadableMonths?: string[] }>;
@@ -244,6 +245,7 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
     [['progress'], 'Progress', () => openProgress(progress.exerciseId, null)],
     [['export'], 'Export', () => view('export')],
   ];
+  if (adapter.fileHistory) menuActions.push([[], 'File history', openFileHistory]);
   if (adapter.saveMeasurementSystem) menuActions.push([['settings'], 'Settings', () => view('settings')]);
   const menuItems = menuActions.map(([screens, label, action]) => ({
     screens, control: button(label, () => navigate(action)),
@@ -263,6 +265,120 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
     overflow.hidePopover?.();
     void action();
     root.scrollIntoView({ block: 'start' });
+  }
+
+  function openFileHistory() {
+    const request = adapter.fileHistory;
+    if (!request) return;
+    const dirty = () => preserveForm() || Boolean(app.querySelector('.session-notes button[type=submit]:enabled'));
+    const dialog = el('dialog', { class: 'rj-history', 'aria-label': 'File history' });
+    const status = el('p', { role: 'status' }, 'Reading local backups…');
+    const month = el('select', { 'aria-label': 'Month' });
+    const source = el('select', { 'aria-label': 'Archive' });
+    const revision = el('select', { 'aria-label': 'Revision' });
+    const preview = el('section', { 'aria-label': 'Workout preview' });
+    const actions = el('div', { class: 'rj-history-actions' });
+    const capture = el('input', { type: 'checkbox' });
+    let pending = false;
+    const close = button('Close', () => dialog.close());
+    const recovery = button('Recover archive', () => run(async () => {
+      if (!hostWindow.confirm('Use this archive as live history? The current CSV stays untouched.')) return;
+      await request({ action: 'recover', ...selection(), confirmed: true });
+      await sources();
+    }));
+    dialog.append(el('header', {}, el('h2', {}, 'File history'), close),
+      el('label', { class: 'rj-history-capture' }, capture, ' Keep the last 30 revisions per month'),
+      el('label', {}, 'Month', month), el('label', {}, 'Archive', source), recovery,
+      el('label', {}, 'Revision', revision), status, actions, preview);
+    root.append(dialog);
+    dialog.addEventListener('close', () => dialog.remove());
+    dialog.addEventListener('cancel', event => { if (pending) event.preventDefault(); });
+    dialog.showModal();
+
+    async function run(task: () => Promise<void>) {
+      if (pending) return;
+      pending = true;
+      dialog.setAttribute('aria-busy', 'true');
+      for (const input of [month, source, revision, capture, close, recovery]) input.disabled = true;
+      try { await task(); }
+      catch (error) { status.textContent = error instanceof Error ? error.message : String(error); }
+      finally {
+        pending = false;
+        dialog.removeAttribute('aria-busy');
+        for (const input of [month, source, revision, capture, close, recovery]) input.disabled = false;
+      }
+    }
+    const selection = () => ({ month: month.value, source: source.value, id: Number(revision.value) });
+    const show = async () => {
+      preview.replaceChildren();
+      actions.replaceChildren();
+      if (!revision.value) { status.textContent = 'No revisions yet.'; return; }
+      const selected = selection();
+      actions.append(button('Export CSV', () => run(async () => {
+        const { raw } = await request({ action: 'export', ...selected });
+        if (!raw) return;
+        const href = URL.createObjectURL(new Blob([new Uint8Array(raw)], { type: 'text/csv' }));
+        el('a', { href, download: selected.month + '-r' + selected.id + '.csv' }).click();
+        hostWindow.setTimeout(() => URL.revokeObjectURL(href), 10000);
+      })));
+      const { files, ticket, missing, current, warning } = await request({ action: 'preview', ...selected });
+      if (!files) { status.textContent = warning ?? 'Preview unavailable.'; return; }
+      const sets = files.reduce((sum, f) => sum + f.workout.sets.length, 0);
+      status.textContent = (current ? 'Current version · ' : '') + files.length + (files.length === 1 ? ' session' : ' sessions') + ' · ' + sets + (sets === 1 ? ' set' : ' sets') + (dirty() ? ' · Finish editing before restoring.' : '');
+      for (const { workout } of files) {
+        preview.append(el('h3', {}, workout.date), ...workout.sets.map(set =>
+          el('div', { class: 'rj-history-set' }, el('strong', {}, set.exerciseName), el('span', {}, setValues(set).join(' · ')))));
+      }
+      if (ticket) actions.append(button(missing ? 'Restore missing CSV' : 'Restore revision', () => run(async () => {
+        if (dirty() || !hostWindow.confirm('Restore ' + selected.month + '.csv from revision ' + selected.id + '?')) return;
+        const result = await request({ action: 'restore', ticket, confirmed: true });
+        if (result.restored) await reload(true, false, true);
+        await sources();
+        status.textContent = result.warning ?? (result.restored ? 'Month restored.' : 'Already current.');
+      }), { disabled: dirty() }));
+    };
+    const versions = async () => {
+      revision.replaceChildren();
+      actions.replaceChildren();
+      preview.replaceChildren();
+      const rows = source.value ? (await request({ action: 'list', ...selection() })).rows ?? [] : [];
+      for (const row of rows.reverse()) {
+        revision.append(el('option', { value: row.id }, '#' + row.id + ' · ' + new Date(row.time).toLocaleString() +
+          ' · ' + row.origin + ' · ' + row.size.toLocaleString() + ' B'));
+      }
+      await show();
+    };
+    async function sources() {
+      source.replaceChildren();
+      recovery.hidden = true;
+      const options = month.value ? (await request!({ action: 'sources', month: month.value })).sources ?? [] : [];
+      for (const item of options) {
+        const option = el('option', { value: item.source }, item.source + ' · ' + item.size.toLocaleString() + ' B' + (item.valid ? '' : ' · damaged'));
+        option.disabled = !item.valid;
+        source.append(option);
+      }
+      source.value = options.find(item => item.valid)?.source ?? '';
+      recovery.hidden = !source.value || (source.value === 'live' && !options.some(item => item.source === 'staged' || item.source === 'previous'));
+      await versions();
+    }
+    month.onchange = () => { void run(sources); };
+    source.onchange = () => {
+      recovery.hidden = source.value === 'live' && !source.querySelector('option[value="staged"],option[value="previous"]');
+      void run(versions);
+    };
+    revision.onchange = () => { void run(show); };
+    capture.onchange = () => { void run(async () => {
+      try { await request({ action: 'configure', enabled: capture.checked }); }
+      catch (error) { capture.checked = !capture.checked; throw error; }
+    }); };
+    void run(async () => {
+      const { months, enabled, warning } = await request({ action: 'months' });
+      capture.checked = !!enabled;
+      for (const item of months ?? []) month.append(el('option', { value: item.month },
+        item.month + (item.missing ? ' · missing CSV' : item.covered ? ' · backed up' : ' · no archive')));
+      await sources();
+      if (warning) status.textContent = warning;
+    });
   }
 
   function positionOverflow() {
@@ -649,7 +765,12 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
     toastTimer = hostWindow.setTimeout(() => { toast.textContent = ''; }, 5000);
   }
 
-  function recordWorkout({ path, workout, personalRecordSetIds: records }: WorkoutSaveResult) {
+  function recordWorkout({ path, workout, personalRecordSetIds: records, historyWarning }: WorkoutSaveResult) {
+    if (historyWarning) {
+      hostWindow.clearTimeout(toastTimer);
+      toast.textContent = historyWarning;
+      toastTimer = hostWindow.setTimeout(() => { toast.textContent = ''; }, 12000);
+    }
     const previous = days.update({ path, workout });
     progressIndex?.update(workout, previous?.id);
     journalData().workouts = days.files;
@@ -2017,6 +2138,7 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
       disposeSyncIndicator?.();
       hostWindow.clearTimeout(toastTimer);
       disposeScreen();
+      root.querySelector('dialog.rj-history')?.remove();
       menuResize.disconnect();
       root.replaceChildren();
       root.classList.remove('rep-journal-modern');

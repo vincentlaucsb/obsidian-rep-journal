@@ -9,6 +9,8 @@ import { renderProgressSvg } from './progress-svg.ts';
 import { runProgressCli } from './progress-cli.ts';
 import { affectsExerciseNotes } from './repo/exercise-repository.ts';
 import { affectsDatedPlanFolder, datedPlanDate } from './repo/plan-repository.ts';
+import { MonthHistory } from './month-history.ts';
+import { desktopHost, mobileHost, type MonthHost } from './month-host.ts';
 import { LedgerRepository } from './repository.ts';
 import { excludesWorkoutJson, jsonSyncSetting, mountSyncIndicator } from './obsidian-sync.ts';
 import { defaultMeasurementSystem, isMeasurementSystem, journalWeightUnit, type MeasurementSystem } from './units.ts';
@@ -133,16 +135,24 @@ export default class RepJournalPlugin extends Plugin {
         range: { value: '1W|1M|3M|6M|1Y|Max', description: 'Date range for the strength chart' },
       }, ({ exercise, since, format, chart, range }) => runProgressCli({ exercise, since, format, chart, range }, async () => {
         const settings = await this.readJournalSettings();
-        const repository = this.createRepository(readJournalFolder(settings));
+        const repository = this.createRepository(readJournalFolder(settings), false);
         const unit = journalWeightUnit(readMeasurementSystem(settings, defaultMeasurementSystem(this.weightUnit)));
         return { data: await repository.read({ fresh: true }), unit };
       }, request => renderProgressSvg(activeDocument, request)));
     }
   }
 
-  private createRepository(root: string): LedgerRepository {
+  private createRepository(root: string, capture = true): LedgerRepository {
     const { vault } = this.app;
     const checkFolder = async () => readJournalFolder(await this.readJournalSettings()) === root;
+    const history = (host: MonthHost | undefined) => {
+      if (!host || !capture) return;
+      const context = new MonthHistory(root, host, async () => (await this.readJournalSettings()).fileHistory !== false,
+        fileHistory => this.updateSharedSettings({ fileHistory }), message => { new Notice(message); },
+        delay => new Promise(resolve => { window.setTimeout(resolve, delay); }));
+      this.register(() => { void context.dispose(); });
+      return context;
+    };
     const { adapter } = vault;
     if (Platform.isDesktop && adapter instanceof FileSystemAdapter) {
       const fs = require('node:fs/promises');
@@ -153,9 +163,9 @@ export default class RepJournalPlugin extends Plugin {
         {
           dayWorkout: (path, update) => updateDesktopJournalFile(fs, adapter.getFullPath(path), { label: path, waitForLock: true }, makeId(), wait, update),
           withAutomaticCsvLock: (write) => withDesktopAutomaticCsvLock(fs, adapter.getFullPath(automaticCsvLockTarget), wait, write),
-        }, checkFolder);
+        }, checkFolder, history(desktopHost(fs, path => adapter.getFullPath(path), makeId, wait)));
     }
-    return new LedgerRepository(vault, root, undefined, undefined, undefined, checkFolder);
+    return new LedgerRepository(vault, root, undefined, undefined, undefined, checkFolder, history(mobileHost(vault)));
   }
 
   private desktopVaultStat() {
@@ -227,6 +237,7 @@ export default class RepJournalPlugin extends Plugin {
     }
     const repository = this.createRepository(root);
     await this.updateSharedSettings({ journalFolder: root });
+    await this.repository?.history?.dispose();
     this.repository = repository;
     const adapter = this.createAdapter();
     this.adapter = adapter;

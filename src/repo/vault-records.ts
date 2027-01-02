@@ -5,7 +5,7 @@ type Section = 'Exercises' | 'Workouts' | 'Exports';
 
 export type LedgerVault = Pick<Vault, 'cachedRead' | 'create' | 'createFolder' | 'getAbstractFileByPath' |
   'getFileByPath' | 'getFolderByPath' | 'modify' | 'process'> & {
-  adapter: Pick<DataAdapter, 'exists' | 'list' | 'process' | 'read' | 'write' | 'rename' | 'remove'> & Partial<Pick<DataAdapter, 'readBinary'>>;
+  adapter: Pick<DataAdapter, 'exists' | 'list' | 'process' | 'read' | 'write' | 'rename' | 'remove'> & Partial<Pick<DataAdapter, 'readBinary' | 'writeBinary' | 'mkdir'>>;
 };
 
 export function isRecordPath(path: string, root: string, section: Section): boolean {

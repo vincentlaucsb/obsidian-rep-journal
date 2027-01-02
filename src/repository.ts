@@ -29,6 +29,7 @@ interface DesktopWrites {
 }
 
 export class LedgerRepository {
+  readonly history?: import('./month-history.ts').MonthHistory;
   private readonly vault: LedgerVault;
   private readonly exercises: ExerciseRepository;
   private readonly statFile?: StatDiskFile;
@@ -43,7 +44,8 @@ export class LedgerRepository {
   private automaticCsvRequest?: 'fresh' | CsvSource;
 
   constructor(vault: LedgerVault, root = journalFolder, statFile?: StatDiskFile, readRecordText = (path: string) => vault.adapter.read(path),
-    desktopWrites?: DesktopWrites, checkFolder: () => Promise<boolean> = async () => true) {
+    desktopWrites?: DesktopWrites, checkFolder: () => Promise<boolean> = async () => true, history?: import('./month-history.ts').MonthHistory) {
+    this.history = history;
     this.checkFolder = checkFolder;
     this.vault = vault;
     this.root = normalizeJournalFolder(root);
@@ -85,6 +87,7 @@ export class LedgerRepository {
 
   private async readWorkouts(issues: string[], fresh: boolean, unreadableMonths: string[], preview?: { date: string; show(today: WorkoutFile[]): Promise<void> }): Promise<WorkoutFile[]> {
     try {
+      this.history?.observe();
       const paths = await this.monthlyPaths();
       const months = paths.filter(path => path.endsWith('.csv'));
       this.records.partitions.retain(months);
@@ -204,7 +207,10 @@ export class LedgerRepository {
     return paths;
   }
 
-  private readonly writeMonth: MonthWriter = async (path, update) => {
+  private readonly writeMonth: MonthWriter = (path, update) =>
+    this.history ? this.history.write(path, update, this.plainMonth) : this.plainMonth(path, update);
+
+  private readonly plainMonth: MonthWriter = async (path, update) => {
     if (this.desktopWrites) return this.desktopWrites.dayWorkout(path, update);
     const disk = this.vault.adapter;
     if (!await disk.exists(path)) {

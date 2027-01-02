@@ -94,7 +94,7 @@ void test('apply uses the configured folder, numbers flat and yearly workouts, a
   const result = run(vault, ['--input', inputPath, '--apply']);
   assert.equal(result.status, 0);
   assert.partialDeepStrictEqual(result.output, { ok: true, mode: 'apply', issues: [] });
-  const names = ['2026', '2026-11.csv', 'format.rj'];
+  const names = ['.history', '2026', '2026-11.csv', 'format.rj'];
   assert.deepEqual((await readdir(dir)).sort(), names);
   assert.deepEqual(await readdir(year), []);
   assert.equal(await readFile(join(root, 'Workouts-legacy-v1', legacyName), 'utf8'), legacyText);
@@ -309,7 +309,10 @@ void test('Garmin backfill previews without writes and fills only the matching r
     .replace(/^\{/, '{"externalActivityIdentifier":9007199254740993,');
   await writeFile(source, editedText);
   const input = backfillInput(...Object.keys(garminIds));
+  const zip = join(root, vault.folder, 'Workouts/.history/2026-11.csv.zip');
+  const initial = await readFile(zip);
   const preview = runBackfill(root, input);
+  assert.deepEqual(await readFile(zip), initial);
   assert.equal(preview.status, 0);
   assert.partialDeepStrictEqual(preview.output, {
     mode: 'plan', issues: [],
@@ -405,12 +408,13 @@ void test('CSV CLI import, Garmin preview, update and no-op retry preserve all o
   assert.equal(before.data.workouts.length, 2);
   const path = join(folder, '2026-11.csv');
   const bytes = await readFile(path);
-  assert.deepEqual((await readdir(folder)).sort(), ['2026-11.csv', 'format.rj']);
+  assert.deepEqual((await readdir(folder)).sort(), ['.history', '2026-11.csv', 'format.rj']);
   const input = backfillInput('71001', '71002');
   const preview = runBackfill(root, input);
   assert.equal(preview.status, 0);
   assert.deepEqual(await readFile(path), bytes);
-  assert.equal(runBackfill(root, input, true).status, 0);
+  const result = runBackfill(root, input, true);
+  assert.equal(result.status, 0, JSON.stringify(result.output));
   const revision = (await stat(path, { bigint: true })).mtimeNs;
   const expected = before.data.workouts.find(file => file.workout.id === garminIds['71001'])!;
   expected.workout.sets[0].elevationGain = { value: 0, unit: 'm' };

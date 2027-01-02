@@ -2,6 +2,20 @@
 
 Log workouts, follow Markdown workout plans, and review exercise history in the standalone app or in Obsidian.
 
+## File history
+
+Open **Menu → File history**. Choose a month and revision, check the session and set counts, and export a copy or confirm restore. Restoring creates a new revision, so you can return to the version you just replaced. Finish any edits first. If a month disappeared during sync, check that sync has finished before choosing **Restore missing CSV**. A stale preview is rejected.
+
+Capture is free and on by default. Clear **Keep the last 30 revisions per month** to pause automatic capture. The shared vault setting is `fileHistory: false` in `.rep-journal.json`. Existing archives stay available. An explicit restore still protects the working copy. Only canonical monthly CSVs are covered. Automatic exports, plans, notes, caches, legacy files and migration markers keep their existing behavior.
+
+For each journal, `Workouts/2027-01.csv` has a local `Workouts/.history/2027-01.csv.zip`. Existing months are observed in the background. The month selector shows whether an archive exists. Baselines begin after a stable read or before the first protected edit. A missed event, a long-running partial write, or an edit before that baseline can leave gaps. This is a local record of bytes seen by this host. Exclude the history directory from sync and keep a separate off-device backup. Anyone with the ZIP can read the workouts.
+
+If a save reports that history needs attention, check the CSV before repeating the edit. Stop other writers and copy the CSV, ZIP and all sidecars to a safe place. The archive selector shows the live file, backup, staged and previous images when available. Export from a valid candidate before choosing **Recover archive**. That action chooses the history image only. Restoring a CSV is a separate confirmation. Damaged workout rows may still be exported as raw bytes.
+
+When upgrading from the earlier layout, the first use of a month copies a verified archive from .history/Workouts/YYYY-MM.zip if the new location is empty. Originals stay in place. Stop writers and review staged or interrupted copies first. The included @revision-history/zip package is installed from a pinned local tarball.
+
+Without the app, open the ZIP in a normal extractor, consult `manifest.tsv`, and extract a member such as `revisions/000001.csv` to a new name. A copy of `.zip.bak` can be renamed to `.zip`. Keep the originals until you verify the recovered month. See [offline engine and host limits](docs/WASM.md#portable-month-history).
+
 ## Standalone app
 
 With Node 22.18 or later, run `npm ci` and use your existing vault folder.

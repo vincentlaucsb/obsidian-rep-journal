@@ -111,8 +111,7 @@ export function checkUniqueSessions(files: WorkoutFile[]): void {
 
 export type MonthWriter = (path: string, update: (before?: string) => string) => Promise<string>;
 
-// Run the entire transform under the host's per-file lock/process callback.
-// The desktop adapter may retry the callback against newer bytes.
+// The history writer applies the transform once and revalidates before publishing.
 export async function updateMonth<T>(folder: string, date: string, write: MonthWriter, apply: (files: WorkoutFile[]) => T): Promise<T> {
   const csv = await csvEngine();
   const path = monthPath(folder, date);

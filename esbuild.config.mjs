@@ -9,6 +9,7 @@ const svgplot = new URL('./node_modules/svgplot-wasm/', import.meta.url);
 const noticeDir = new URL('licenses/', svgplot);
 const noticeFiles = ['LICENSE', ...(await readdir(noticeDir)).sort().map(name => 'licenses/' + name)];
 const notices = await Promise.all(noticeFiles.map(async name => `${name}\n${await readFile(new URL(name, svgplot), 'utf8')}`));
+notices.push(await readFile(new URL('./node_modules/@revision-history/zip/LICENSE', import.meta.url), 'utf8'));
 const popoverNotice = await readFile(new URL('./node_modules/@oddbird/popover-polyfill/LICENSE', import.meta.url), 'utf8');
 
 const quail = new URL('./node_modules/quail-csv/dist/', import.meta.url);
@@ -53,6 +54,12 @@ const staticAssets = ['manifest.json', 'styles.css'];
 
 async function verifyOfflineBundle() {
   const bundle = await readFile(new URL('main.js', import.meta.url), 'utf8');
+  const { source: worker } = await import('./node_modules/@revision-history/zip/engine.mjs');
+  const payload = /atob\('([A-Za-z0-9+/=]+)'\)/.exec(worker)?.[1];
+  if (!payload || !bundle.includes(payload) ||
+    createHash('sha256').update(Buffer.from(payload, 'base64')).digest('hex') !== '85fcd4ad08c85e1b48a9c77b87c9bf283641ee0892866385711daac83d572dc4') {
+    throw new Error('The portable history engine must match docs/WASM.md.');
+  }
   const wasm = await readFile(new URL('line-engine.wasm', svgplot));
   const expected = '8feb4b70833f07de31c5fd91c096c9f3c0bf498703b3a90172dc3b3026c80267';
   if (createHash('sha256').update(wasm).digest('hex') !== expected || !bundle.includes(wasm.toString('base64'))) {

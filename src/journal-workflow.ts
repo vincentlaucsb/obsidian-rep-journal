@@ -14,7 +14,7 @@ export const maxPlanBytes = 512 * 1024;
 
 export interface PlanNote { path: string; title: string }
 
-export type WorkoutSaveResult = WorkoutFile & { personalRecord?: true; personalRecordSetIds?: Record<string, string[]> };
+export type WorkoutSaveResult = WorkoutFile & { historyWarning?: string; personalRecord?: true; personalRecordSetIds?: Record<string, string[]> };
 
 export function workoutSaveResult(data: LedgerData, saved: WorkoutFile, newSetId?: string): WorkoutSaveResult {
   const workouts = data.workouts.filter(({ workout }) => workout.id !== saved.workout.id).map(({ workout }) => workout);

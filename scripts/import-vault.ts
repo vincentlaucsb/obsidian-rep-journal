@@ -15,6 +15,9 @@ import { automaticCsvFilename, toCsv } from '../src/exports.ts';
 import { exerciseFilename, journalFolder, journalSettingsFile, normalizeJournalFolder, parseJournalFolder } from '../src/journal-paths.ts';
 import { addSession, checkUniqueSessions, csvLayout, formatPath, monthPath, parsePartition, storageFile, updateMonth, type MonthWriter } from '../src/repo/partitions.ts';
 import { csvEngine } from '../src/quail.ts';
+import { MonthHistory } from '../src/month-history.ts';
+import { desktopHost } from '../src/month-host.ts';
+import { parseJournalSettings } from '../src/journal-paths.ts';
 import { updateDesktopJournalFile, writeDesktopJournalSettings } from '../src/desktop-journal-settings.ts';
 import {
   compareWorkouts, errorMessage, exerciseFrontmatter, isRecord, parseWorkout, readExercise,
@@ -403,8 +406,23 @@ export async function writeAutomaticCsv({ root, folder, data }: ImportVault): Pr
   if (text !== previous.toString('utf8')) await replaceVaultFile(file, previous, text);
 }
 
+const journals = new Map<string, MonthHistory>();
+export function desktopHistory(root: string, folder: string) {
+  const key = join(root, folder);
+  let history = journals.get(key);
+  if (!history) {
+    history = new MonthHistory(folder, desktopHost(fs, path => join(root, path), randomUUID, delay => wait(delay)), async () => {
+      const bytes = await readJournalSettingsBytes(root);
+      return !bytes || parseJournalSettings(bytes.toString('utf8')).fileHistory !== false;
+    }, fileHistory => updateJournalSettings(root, { fileHistory }), message => console.warn(message), delay => wait(delay));
+    journals.set(key, history);
+  }
+  return history;
+}
+
 export function desktopMonthWriter(root: string): MonthWriter {
-  return (path, update) => updateDesktopJournalFile(fs, join(root, path), { label: path, waitForLock: true }, randomUUID(), wait, update);
+  const plain: MonthWriter = (path, update) => updateDesktopJournalFile(fs, join(root, path), { label: path, waitForLock: true }, randomUUID(), wait, update);
+  return (path, update) => desktopHistory(root, path.slice(0, path.lastIndexOf('/Workouts/'))).write(path, update, plain);
 }
 
 export async function requireCsvLayout(root: string, folder: string, paths: string[]): Promise<void> {

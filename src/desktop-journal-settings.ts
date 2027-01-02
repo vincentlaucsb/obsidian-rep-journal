@@ -10,7 +10,7 @@ export const automaticCsvLockTarget = '.rep-journal-csv';
 type DesktopLockFs = Pick<typeof import('node:fs/promises'), 'open' | 'unlink'>;
 type DesktopWait = (delay: number) => Promise<void>;
 
-async function withDesktopJournalLock<T>(fs: DesktopLockFs, path: string, label: string, lockError: string | undefined,
+export async function withDesktopJournalLock<T>(fs: DesktopLockFs, path: string, label: string, lockError: string | undefined,
   retryDelays: readonly number[], wait: DesktopWait, run: () => Promise<T>): Promise<T> {
   const lockPath = `${path}.lock`;
   async function acquire() {

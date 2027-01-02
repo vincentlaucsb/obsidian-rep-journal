@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { startStandalone } from '../../scripts/standalone-server.ts';
 import { createWorkout, localDate, makeId } from '../../src/model.ts';
@@ -57,6 +57,11 @@ test('returning to Log and Progress reuses loaded records until a month changes'
   await button(`Log another set for ${exerciseName}`).click();
   await expect(badge).toBeVisible();
   await button('← Workout log').click();
+  // Wait for the asynchronous first baseline, including the unopened month.
+  const archive = (date: string) => join(vault, 'Rep Journal', 'Workouts', '.history', date.slice(0, 7) + '.csv.zip');
+  for (const date of [older, today]) {
+    await expect.poll(() => readFile(archive(date), 'hex').catch(() => '')).toMatch(/^504b0304/);
+  }
   const initial = await counts.jsonValue();
   expect(initial.bodies).toBeGreaterThanOrEqual(2);
   expect(initial.metadata).toBeGreaterThanOrEqual(2);
@@ -71,6 +76,8 @@ test('returning to Log and Progress reuses loaded records until a month changes'
     await expect(badge).toBeVisible();
     expect(await counts.jsonValue()).toEqual(initial);
   }
+  // Isolate the cache invalidation read from the new independent observation.
+  await writeFile(join(vault, '.rep-journal.json'), JSON.stringify({ fileHistory: false }));
   await writeFile(monthFile(vault, older), await month(older, 120));
   await expect(badge).toHaveCount(0);
   await button(`View progress for ${exerciseName}`).click();
