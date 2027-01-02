@@ -1,0 +1,33 @@
+body { background: light-dark(#f2f4eb,#171d19); color: light-dark(#202a22,#eef3e9); font: 1rem/1.48 system-ui,sans-serif; }
+.tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .3rem .9rem; padding: .35rem .7rem; background: light-dark(#dfebcf,#304330); font-size: .9rem; }
+.tools button, dialog button, dialog select { font: inherit; color: inherit; background: light-dark(#fbfcf6,#222b24); border: 1px solid light-dark(#c0cdb9,#617761); border-radius: .65rem; cursor: pointer; padding: .5rem .8rem; }
+dialog { max-width: min(32rem,82vw); border: 0; border-radius: 1rem; padding: 1.4rem; background: light-dark(#fbfcf6,#222b24); color: inherit; }
+dialog h2 { margin-top: 0; }
+dialog::backdrop { background: #08140799; }
+:focus-visible { outline: 3px solid light-dark(#34573d,#d0e69e); outline-offset: 2px; }
+
+.tools a { color: inherit; font-weight: 750; }
+
+#try-plan { overflow-wrap: anywhere; }
+#try-plan textarea { display: block; box-sizing: border-box; border-radius: .6rem; width: 100%; font: 1rem/1.4 monospace; padding: .65rem; }
+#try-plan input { max-width: 100%; margin-block: .9rem; }
+#try-plan a { color: inherit; }
+#preview, #try-plan [role=status] { white-space: pre-wrap; margin-top: .7rem; }
+#preview:not(:empty) { padding: .8rem; background: light-dark(#e0ead7,#304330); border-radius: .7rem; }
+#try-plan button:disabled { opacity: .55; }
+#try-plan button:enabled:is(#start,#save) { background: light-dark(#34573d,#d0e69e); color: light-dark(white,#202a22); }
+@media(max-width:520px) {
+  .tools { gap: .15rem .45rem; font-size: .81rem; }
+  .tools button { padding-inline: .5rem; }
+  #mode { font-size: .76rem; max-width: 6rem; text-align: center; }
+}
+
+.tools { position: sticky; top: 0; z-index: 3; }
+#journal .masthead { top: var(--tools-height, 0); }
+#journal .masthead-content, #journal .rj-workspace { margin-inline: auto; max-width: 60rem; }
+#journal :focus-visible { scroll-margin-block-start: calc(var(--tools-height, 0px) + 6rem); }
+
+dialog { box-sizing: border-box; max-width: min(36rem,95vw); max-height: 94dvh; }
+#try-plan label { display: block; }
+#try-plan { padding-bottom: 0; }
+.confirm-plan { display: flex; gap: .5rem; flex-wrap: wrap; position: sticky; bottom: 0; padding-block: .8rem; background: inherit; }

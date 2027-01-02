@@ -11,7 +11,7 @@ type RecordForDay = PlanIdentity & { revision: number } & (
   | { status: 'stopped' }
 );
 type ReadPlan = (path: string) => Promise<ReturnType<typeof parseWorkoutPlan>>;
-type PlanStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>;
+export type PlanStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>;
 
 export type PlanUse = DatedPlanNote & Position & { revision: number; splitAttempt?: string };
 

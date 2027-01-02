@@ -1,0 +1,28 @@
+<section class="hero">
+  <div>
+    <h1>Your workouts.<br>Your files.<br><em>Forever free.</em></h1>
+    <p>Log a set, follow a Markdown plan and track your personal records. Keep your training in a folder you own, with or without Obsidian.</p>
+    <div class="actions"><a class="primary" href="@base/demo/">Try the demo →</a><a href="#install">Install locally</a></div>
+  </div>
+  <figure>
+    <img src="@base/today.png" width="660" height="490" alt="Today in Rep Journal showing the upper body split and a bench press set of 135 lb for 8 reps">
+    <figcaption>Try it now. Choose <b>+</b> beside Bench Press, use the last set and add 5 lb. Open the chart to see your new record.</figcaption>
+  </figure>
+</section>
+<section class="band">
+  <h2>From a routine to your first set</h2>
+  <p>Turn notes or a spreadsheet into a plan with your own assistant. Check the Markdown in the demo before adding it to your journal.</p>
+  <a href="@base/ai/">Copy a prompt →</a>
+</section>
+<section id="install">
+  <h2>Install locally</h2>
+  <p>Both apps read exercise notes and plans as Markdown and store workouts in monthly CSV files. No account, subscription or cloud service is required. Back up an existing journal before its first automatic upgrade.</p>
+  <div class="columns">
+    <div><h3>Standalone app</h3><p>Download the <a href="@repo">source</a>. With Node 22.18 or later, run these commands in the project folder, substituting your own folder path.</p>
+      <pre><code>npm ci
+npm run standalone -- --vault "path/to/vault"</code></pre>
+      <p>Open <code>http://127.0.0.1:4317</code> on the same computer.</p>
+    </div>
+    <div><h3>Obsidian plugin</h3><p>From the <a href="@repo/releases/latest">latest release</a>, copy <code>main.js</code>, <code>manifest.json</code> and <code>styles.css</code> into <code>.obsidian/plugins/rep-journal/</code> inside your vault.</p><p>Reload <a href="https://obsidian.md/">Obsidian</a>, enable Rep Journal under Community plugins and run <b>Open workout log</b>.</p></div>
+  </div>
+</section>

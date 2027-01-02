@@ -2,12 +2,12 @@ import eslintComments from '@eslint-community/eslint-plugin-eslint-comments';
 import obsidianmd from 'eslint-plugin-obsidianmd';
 import { defineConfig, globalIgnores } from 'eslint/config';
 
-const nodeOnly = ['scripts/**/*.ts', 'tests/**/*.ts'];
+const nodeOnly = ['authoring/**/*.ts', 'scripts/**/*.ts', 'tests/**/*.ts'];
 const unusedVariables = { args: 'all', argsIgnorePattern: '^_', caughtErrors: 'all', caughtErrorsIgnorePattern: '^_', ignoreRestSiblings: true };
 
 export default defineConfig(
   globalIgnores([
-    'node_modules/**', 'main.js', 'esbuild.config.mjs', 'package.json',
+    'dist/**', 'authoring/**/*.json', 'node_modules/**', 'main.js', 'esbuild.config.mjs', 'package.json',
     'package-lock.json', 'tsconfig.json', 'versions.json', 'test-results/**', 'dev-vault/**',
   ]),
   ...obsidianmd.configs.recommended,
@@ -76,14 +76,14 @@ export default defineConfig(
     },
   },
   {
-    files: ['standalone/bootstrap.ts'],
+    files: ['standalone/bootstrap.ts', 'site/**/*.ts'],
     rules: {
       // This browser-only entry point does not have Obsidian's DOM helpers.
       'obsidianmd/prefer-create-el': 'off',
     },
   },
   {
-    files: ['tests/standalone.test.ts', 'tests/standalone-vault.test.ts'],
+    files: ['scripts/site-smoke.ts', 'tests/standalone.test.ts', 'tests/standalone-vault.test.ts'],
     rules: { 'no-restricted-globals': 'off' },
   },
 );

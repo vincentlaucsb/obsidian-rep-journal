@@ -8,8 +8,8 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import process from 'node:process';
 import { setTimeout as wait } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
-import { parse, stringify } from 'yaml';
-import { readCatalogExercise } from '../src/catalog.ts';
+import { stringify } from 'yaml';
+import { readNote } from '../src/exercise-markdown.ts';
 import { appendExerciseGuides } from '../src/exercise-guides.ts';
 import { automaticCsvFilename, toCsv } from '../src/exports.ts';
 import { exerciseFilename, journalFolder, journalSettingsFile, normalizeJournalFolder, parseJournalFolder } from '../src/journal-paths.ts';
@@ -122,20 +122,6 @@ export function updateJournalSettings(root: string, changes: Record<string, unkn
 function directoryPrefixes(path: string): string[] {
   const parts = path.split('/');
   return parts.map((_, index) => parts.slice(0, index + 1).join('/'));
-}
-
-export function exerciseNoteHeader(text: string): RegExpExecArray | null {
-  const header = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)^---[ \t]*\r?$/m.exec(text);
-  if (header?.index === 0) return header;
-  if (/^\uFEFF?---[ \t]*\r?\n/.test(text) && /^set_ledger_id:/m.test(text)) {
-    throw new Error('Exercise frontmatter needs a closing --- line.');
-  }
-  return null;
-}
-
-function readNote(text: string): Exercise | null {
-  const header = exerciseNoteHeader(text);
-  return header ? readCatalogExercise(parse(header[1])) : null;
 }
 
 function readExerciseNote(path: string, text: string): ExerciseNote | null {

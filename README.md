@@ -2,6 +2,10 @@
 
 Log workouts, follow Markdown workout plans, and review exercise history in the standalone app or in Obsidian.
 
+[Try the free demo](https://vincentlaucsb.github.io/obsidian-rep-journal/demo/) · [Copy an AI prompt](https://vincentlaucsb.github.io/obsidian-rep-journal/ai/) · [Offline authoring guide](authoring/README.md)
+
+Try **+** beside Bench Press, choose **Use last set**, change 135 to 140 lb and log it. Return to Today and open the chart beside Bench Press. To test your own routine, choose **Try a plan**. Only explicit saves change the fictional journal. The demo stores changes in this browser, with a temporary session option if storage is blocked. **Options → Reset demo** replaces just the demo. No account or service sends your data to an AI provider. Only share excerpts you want an external assistant to see.
+
 ## Standalone app
 
 With Node 22.18 or later, run `npm ci` and use your existing vault folder.
@@ -104,6 +108,8 @@ Run `npm ci` and `npm run build` with Node 22.18 or later. Copy `main.js`, `mani
 Rep Journal is an early preview. The [engineering report](docs/PERFORMANCE.md) covers measured latency, storage and migration verification. Native mobile and live Sync testing remain pending.
 
 ## Development
+
+For the [Pages site](docs/SITE.md), run `npm run site:dev` after installing dependencies. Run `npm run site:build` and `npm run site:check` to verify the artifact and isolated offline kit.
 
 Run `npm run dev` to rebuild the plugin on source changes. Use a separate test vault and run `npm run lint`, `npm test`, and `npm run build` before opening a pull request. Rep Journal is licensed under [MIT](LICENSE).
 

@@ -1,0 +1,11 @@
+{
+  "exercises": [{ "name": "Développé, \"pause\"", "measurements": ["weight", "reps"] }],
+  "workouts": [{
+    "date": "2026-12-31",
+    "notes": "Short session, slow tempo.",
+    "sets": [
+      { "exerciseName": "Développé, \"pause\"", "load": { "value": 62.125, "unit": "kg" }, "reps": 8 },
+      { "exerciseName": "Running", "durationSeconds": 720, "distance": { "value": 1.25, "unit": "mi" } }
+    ]
+  }]
+}

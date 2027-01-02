@@ -16,7 +16,7 @@ import { currentSplit, splitExpectation, type SplitCommand, type SplitDraft, typ
 import { WorkoutNoteDrafts } from './drafts.js';
 import { createExportScreen } from './export-screen.ts';
 import { lucideIcon } from './icons.js';
-import { plannedExercise, PlanUses, type PlanUse } from './plan-uses.ts';
+import { plannedExercise, PlanUses, type PlanUse, type PlanStorage } from './plan-uses.ts';
 import { renderSplitBuilder, renderSplitCard, renderSplitMenu, type SplitBuilder } from './split-screen.ts';
 import { mountStrengthChart } from './strength-chart.js';
 import { currentWeekReport, weeklyCardioReport, type WeeklyCardioReport } from '../src/weekly-cardio.ts';
@@ -27,6 +27,7 @@ import { convertDistance, convertWeight, displayUnits, entryUnits, isMeasurement
 type JournalData = LedgerData & { unreadable?: string[]; unreadableMonths?: string[]; starters: ExerciseChoice[]; today: string; unit: WeightUnit; measurementSystem: MeasurementSystem; restTimerEnabled: boolean; vaultKey: string; datedPlans: DatedPlanNote[] };
 
 export interface JournalAdapter {
+  planStorage?: () => PlanStorage;
   mountSyncIndicator?(nav: HTMLElement): () => void;
   watchWorkoutFiles?(onChange: (paths: string[] | null) => Promise<void>): () => void;
   readWorkoutFiles?(paths: string[] | null): Promise<{ files: WorkoutFile[]; unreadable: string[]; unreadableMonths?: string[] }>;
@@ -1797,7 +1798,7 @@ export function mountJournal(root: HTMLElement, adapter: JournalAdapter, createE
       }
       if (version !== refreshVersion || (!openedWorkouts && (state.saving || (!force && editing())))) return;
       if (!restoredPlanUses) {
-        const uses = new PlanUses(() => hostWindow.localStorage, journal.vaultKey);
+        const uses = new PlanUses(adapter.planStorage ?? (() => hostWindow.localStorage), journal.vaultKey);
         restoredPlanUses = uses.restore(journal.today, (path) => adapter.readPlan(path), journal.datedPlans).then(() => uses);
       }
       planUses = await restoredPlanUses;
